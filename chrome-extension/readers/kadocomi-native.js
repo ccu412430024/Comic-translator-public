@@ -1,8 +1,8 @@
 (()=>{
   "use strict";
-  if(globalThis.ComicKadoNative?.chapter)return;
+  if(globalThis.ComicKadoNative?.status?.()?.version===2)return;
   let preparing=false,lastError='',pageCount=0;
-  const status=()=>({version:1,native_pages:true,ready:!!pageCount,page_count:pageCount,...ComicKadoImage.status(),last_error:lastError});
+  const status=()=>({version:2,native_pages:true,ready:!!pageCount,page_count:pageCount,...ComicKadoImage.status(),last_error:lastError});
   async function prepare(input){
     if(preparing)throw Error('カドコミ預讀正在準備中。');
     if(!ComicKadoImage.reference()||input.book_ref!==ComicKadoImage.reference()||!Number.isInteger(input.position)||input.position<1||!Number.isInteger(input.count)||input.count<0||input.count>5||![input.width,input.height].every(n=>Number.isInteger(n)&&n>=128&&n<=8192)||input.width*input.height>20_000_000)throw Error('カドコミ預讀參數無效。');

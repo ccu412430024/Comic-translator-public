@@ -17,6 +17,6 @@
     return result;
   }
   ComicReaders.register({id:'kadocomi',label:'カドコミ',endLabel:'已到本章末',supported:url=>!!reference(url),reference,context,contextAsync,
-    readerFiles:['readers/kadocomi-meta.js','readers/kadocomi-reader.js'],readerGlobal:'ComicKadoReader',
-    nativeFiles:['native-source.js','readers/kadocomi-meta.js','readers/kadocomi-image.js','readers/kadocomi-native.js'],nativeGlobal:'ComicKadoNative'});
+    readerFiles:['page-fingerprint.js','readers/kadocomi-meta.js','readers/kadocomi-reader.js'],readerGlobal:'ComicKadoReader',
+    nativeFiles:['native-source.js','page-fingerprint.js','readers/kadocomi-meta.js','readers/kadocomi-image.js','readers/kadocomi-native.js'],nativeGlobal:'ComicKadoNative'});
 })();

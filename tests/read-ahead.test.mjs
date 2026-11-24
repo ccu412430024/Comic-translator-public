@@ -68,6 +68,19 @@ test('a restored unsubmitted page reacquires native pixels before resuming',asyn
   assert.equal(queue.frames[0].job.id,'old');assert.equal(queue.ready,2);
 });
 
+test('native content validation reuses an overlay across display changes and refuses a wrong physical page',async()=>{
+  const h=harness();await h.queue.start();
+  const frame=h.queue.frames[0],paper={index:137,width:1284,height:1844,rgba:Buffer.alloc(32*48*4,120).toString('base64')};
+  Object.assign(frame,{native_pages:true,page_fingerprints:[paper],width:1000,height:700});
+  const count=h.calls.length;
+  const result=await h.queue.view({page_id:'137',width:2541,height:1064,sample:Array(96*64*4).fill(240),native_pages:true,page_fingerprints:[paper]});
+  assert.ok(result.image);assert.ok(!result.needs_capture);assert.equal(h.calls.length,count);
+  const wrong=await h.queue.view({page_id:'137',sample:frame.sample,native_pages:true,page_fingerprints:[{...paper,index:139}]});
+  assert.equal(wrong.needs_capture,true);assert.ok(!wrong.image);
+  h.queue.merge({positions:[137,139,141],frames:[{...frame,width:2541,height:1064,sample:Array(96*64*4).fill(240)}]});
+  assert.equal(h.queue.frames[0].job.id,frame.job.id);assert.equal(h.queue.frames[0].width,2541);
+});
+
 test('spread candidates include both directions and single page; layout preserves aspect ratio',()=>{
   const candidates=plans(137,new Map([135,136,137,138].map(n=>[n,{}])));
   assert.ok(candidates.some(p=>p.pages.join(',')==='137,136'&&p.step===2));

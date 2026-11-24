@@ -1,7 +1,7 @@
 /* Observe the site's actual slide/canvas geometry; never turn pages for the user. */
 (()=>{
   "use strict";
-  if(globalThis.ComicKadoReader?.version===1)return;
+  if(globalThis.ComicKadoReader?.version===2)return;
   globalThis.ComicKadoReader?.dispose?.();
   const events=new AbortController();let gesture=null;
   const rect=n=>{const r=n.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};};
@@ -50,14 +50,15 @@
     // viewport space, while native overlays still use each actual paper rect.
     const dpr=Math.min(2,devicePixelRatio||1),canonical=vertical?viewport:bounds,width=Math.round(canonical.width*dpr),height=Math.round(canonical.height*dpr);
     if(width<128||height<128||width>8192||height>8192||width*height>20_000_000)throw Error('カドコミ畫面尺寸超出支援範圍，請先恢復一般縮放。');
-    let image_size='width:1284';
+    let image_size='width:1284',native_size='';
     const episodeId=ComicKadoMeta.read(document,location.href)?.episodeId;
     for(const entry of performance.getEntriesByType('resource')){
-      try{const u=new URL(entry.name);const size=u.searchParams.get('imageSizeType');if(u.origin===location.origin&&u.pathname==='/api/contents/viewer'&&(!episodeId||u.searchParams.get('episodeId')===episodeId)&&/^width:[1-9][0-9]{2,3}$/.test(size||''))image_size=size;}catch{}
+      try{const u=new URL(entry.name);const size=u.searchParams.get('imageSizeType');if(u.origin===location.origin&&u.pathname==='/api/contents/viewer'&&(!episodeId||u.searchParams.get('episodeId')===episodeId)&&/^width:[1-9][0-9]{2,3}$/.test(size||'')){image_size=size;if(nodes.some(p=>p.node.width===Number(size.slice(6))))native_size=size;}}catch{}
     }
+    image_size=native_size||image_size;
     const color=getComputedStyle(track).backgroundColor,background=color&&color!=='transparent'&&!/^rgba\([^)]*,\s*0\)$/.test(color)?color:'white';
     const surfaces=nodes.map(p=>({index:p.index,rect:p.rect,clip:viewport}));
-    return {nodes,position,rect:bounds,width,height,background,surfaces,layout:{mode,groups,image_size,pixel_ratio:dpr},
+    return {nodes,position,rect:bounds,width,height,background,surfaces,layout:{mode,groups,image_size,pixel_ratio:dpr,viewport:{width:canonical.width,height:canonical.height}},
       fingerprint:[route.episode,mode,...fingerprints,...Object.values(viewport),...surfaces.flatMap(p=>Object.values(p.rect))].join('|')};
   }
   const key=s=>[s.position,s.fingerprint,s.width,s.height,...Object.values(s.rect)].join('|');
@@ -76,7 +77,7 @@
     const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(image));
     if(key(current())!==key(state))throw Error('閱讀畫面已變更，正在等待目前頁面…');
     const {nodes,...metadata}=state;
-    return {...metadata,image,sample:Array.from(brush.getImageData(0,0,96,64).data),hash:Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')};
+    return {...metadata,image,native_pages:true,page_fingerprints:state.nodes.map(p=>ComicPageFingerprint.create(p.node,p.index)),sample:Array.from(brush.getImageData(0,0,96,64).data),hash:Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')};
   }
-  globalThis.ComicKadoReader={version:1,current,frame,dispose:()=>events.abort()};
+  globalThis.ComicKadoReader={version:2,current,frame,dispose:()=>events.abort()};
 })();

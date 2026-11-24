@@ -1,7 +1,7 @@
 /* Fetch only the current authorized reader's normal image resources. */
 (()=>{
   "use strict";
-  if(globalThis.ComicKadoImage)return;
+  if(globalThis.ComicKadoImage?.version===2)return;
   const images=new Map();let cached=null,pending=null,loaded=0;
   const reference=()=>{const r=ComicKadoMeta.parse(location.href);return r?.episode?'kadocomi:episode:'+r.episode:'';};
   function restore(bytes,mode,hash){
@@ -70,7 +70,7 @@
   async function render(data,group,input){
     const canvas=document.createElement('canvas');canvas.width=input.width;canvas.height=input.height;
     const pen=canvas.getContext('2d');pen.fillStyle=input.background||'white';pen.fillRect(0,0,canvas.width,canvas.height);
-    const regions=[],surface_regions=[],native=[];
+    const regions=[],surface_regions=[],native=[],page_fingerprints=[];
     for(const item of group){
       const image=await load(data.pages[item.index]);let r;
       if(input.layout.mode==='vertical')r={x:0,y:0,width:canvas.width,height:canvas.height};
@@ -86,13 +86,24 @@
         r.width=css(r.width);r.height=css(r.height);
         if(input.layout.mode==='single')r.x=Math.floor((canvas.width-r.width)/ratio/2)*ratio;
       }
+      // Use CSS dimensions before mapping into the rounded output canvas.
+      // At fractional DPR, outputHeight / DPR is not the reader's CSS height.
+      const viewport=input.layout.viewport;
+      if(input.layout.mode!=='vertical'&&viewport&&[viewport.width,viewport.height].every(n=>Number.isFinite(n)&&n>=128&&n<=8192)){
+        const box={x:item.slot==='right'?viewport.width/2:0,y:0,width:item.slot==='center'?viewport.width:viewport.width/2,height:viewport.height};
+        const scale=Math.min(box.width/image.width,box.height/image.height),q=n=>Math.floor(n*64)/64;
+        const w=q(image.width*scale),h=q(image.height*scale);
+        let x=item.slot==='left'?box.x+box.width-w:item.slot==='center'?(box.width-w)/2:box.x;
+        if(input.layout.mode==='single')x=Math.floor(x);
+        r={x:x*canvas.width/viewport.width,y:(box.height-h)/2*canvas.height/viewport.height,width:w*canvas.width/viewport.width,height:h*canvas.height/viewport.height};
+      }
       pen.drawImage(image,r.x,r.y,r.width,r.height);
       const bbox=[r.x/canvas.width,r.y/canvas.height,(r.x+r.width)/canvas.width,(r.y+r.height)/canvas.height];
-      regions.push({index:item.index,bbox});surface_regions.push({index:item.index,bbox});native.push({index:item.index,image,x:r.x});
+      regions.push({index:item.index,bbox});surface_regions.push({index:item.index,bbox});native.push({index:item.index,image,x:r.x});page_fingerprints.push(ComicPageFingerprint.create(image,item.index));
     }
     const image=canvas.toDataURL('image/png');canvas.width=canvas.height=0;if(image.length>16*1024*1024)throw Error('カドコミ預讀畫面過大。');
     const native_source=input.include_native?ComicNativeSource.pack(native.sort((a,b)=>a.x-b.x)):undefined;
-    return {image,regions,surface_regions,...(native_source?{native_source}:{})};
+    return {image,regions,surface_regions,native_pages:true,page_fingerprints,...(native_source?{native_source}:{})};
   }
-  globalThis.ComicKadoImage={reference,episode,load,restore,groups,render,status:()=>({decoded_images:images.size,loaded_images:loaded})};
+  globalThis.ComicKadoImage={version:2,reference,episode,load,restore,groups,render,status:()=>({decoded_images:images.size,loaded_images:loaded})};
 })();

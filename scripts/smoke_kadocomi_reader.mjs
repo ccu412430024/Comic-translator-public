@@ -11,12 +11,13 @@ const url=new URL(option('--url','https://comic-walker.com/'));
 if(url.origin!=='https://comic-walker.com'||!/^\/detail\/KC_[0-9]{6}_S\/episodes\/KC_[0-9]{16}_E\/?$/.test(url.pathname))throw Error('Supply a publicly readable カドコミ episode with --url');
 const episodeType=url.searchParams.get('episodeType');url.search='';url.hash='';
 if(['first','latest'].includes(episodeType))url.searchParams.set('episodeType',episodeType);
-const files=['readers/registry.js','readers/kadocomi-meta.js','readers/kadocomi.js','book-context.js','native-source.js','native-layer.js','readers/kadocomi-reader.js','reader-runtime.js','readers/kadocomi-image.js','readers/kadocomi-native.js'];
+const files=['readers/registry.js','readers/kadocomi-meta.js','readers/kadocomi.js','book-context.js','native-source.js','page-fingerprint.js','native-layer.js','readers/kadocomi-reader.js','reader-runtime.js','readers/kadocomi-image.js','readers/kadocomi-native.js'];
 async function checkOverlay(page){
   // Exercise the real watcher and queue with synthetic translated markers.
   // This replaces only the extension/backend transport in this anonymous tab.
   const queueCode=(await fs.readFile(path.join(root,'chrome-extension/read-ahead.js'),'utf8')).replace(/^import .*?;\r?\n/gm,'').replace('export class ReadAheadQueue','globalThis.ReadAheadQueue=class ReadAheadQueue');
-  await page.addScriptTag({content:'function rgbDifference(a,b){if(a.length!==b.length)return Infinity;let sum=0;for(let i=0;i<a.length;i+=4)sum+=Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2]);return sum/(a.length/4*3);}\n'+queueCode});
+  const utilities=(await fs.readFile(path.join(root,'chrome-extension/frame-utils.js'),'utf8')).replace(/\bexport /g,'');
+  await page.addScriptTag({content:utilities+'\n'+queueCode});
   await page.evaluate(async()=>{
     const listeners=[],messages=[],roots=[],attach=Element.prototype.attachShadow;
     Element.prototype.attachShadow=function(options){const root=attach.call(this,options);if(this.dataset.comicReader)roots.push({host:this,root});return root;};

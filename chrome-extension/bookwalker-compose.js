@@ -1,5 +1,5 @@
-import {rgbDifference,sample} from "./frame-utils.js";
-export {rgbDifference,sample};
+import {rgbDifference,sample,pageMatch} from "./frame-utils.js";
+export {rgbDifference,sample,pageMatch};
 /* Calibrate against the visible rendered image before predicting any spread. */
 export function plans(position,sources){
   const result=[];

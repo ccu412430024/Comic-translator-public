@@ -127,7 +127,7 @@ class ReaderHandler(BaseHTTPRequestHandler):
             return self.json(403, {"error": "不允許的來源"})
         path = urlsplit(self.path).path
         if path == "/api/health":
-            return self.json(200, dict(app="comic-reader", version="0.27.2", ready=True,database="sqlite",database_ready=True,
+            return self.json(200, dict(app="comic-reader", version="0.27.4", ready=True,database="sqlite",database_ready=True,
                                        extension_id=extension_id(), processing_frame_policy=FRAME_POLICY,
                                        text_direction_policy=ORIENTATION_POLICY, lama_cleanup_version=LAMA_CLEANUP_VERSION,
                                        source_layout_policy=SOURCE_LAYOUT_POLICY, text_render_policy=TEXT_RENDER_POLICY,

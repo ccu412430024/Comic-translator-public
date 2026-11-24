@@ -111,6 +111,15 @@ class ChapterTests(unittest.TestCase):
     def test_bookwalker_does_not_guess_chapter_boundaries(self):
         with self.assertRaises(ValueError):self.service.chapters.create(dict(self.options,positions=[1],book_ref='bookwalker:11111111-2222-4333-8444-555555555555'))
 
+    def test_native_page_fingerprints_survive_worker_metadata_restore_without_entering_exports(self):
+        identifier=self.service.chapters.create(dict(self.options,positions=[1]))['id']
+        frame=self.frame(1);proof=base64.b64encode(bytes([127])*(32*48*4)).decode()
+        frame.update(native_pages=True,page_fingerprints=[dict(index=p['index'],width=180,height=240,rgba=proof) for p in frame['page_identity']['pages']])
+        self.service.chapters.upload(identifier,frame)
+        metadata=self.service.chapters.frames(identifier)['frames'][0]
+        self.assertTrue(metadata['native_pages']);self.assertEqual(metadata['page_fingerprints'],frame['page_fingerprints'])
+        self.assertNotIn(proof,json.dumps(self.service.library.export(self.options['work_id'])))
+
     def test_selected_memory_capacity_and_lossless_source_survive_joint_understanding(self):
         identifier=self.ready(1,chapter_memory_mib=2048)
         task=self.service.chapters.tasks[identifier];cache=task['sources']

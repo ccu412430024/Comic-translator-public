@@ -2,7 +2,7 @@ import {cropGeometry,meanDifference} from "./capture-utils.js";
 import {BookWalkerNetwork} from "./bookwalker-network.js";
 import {ReadAheadQueue} from "./read-ahead.js";
 import {ChapterReadAheadQueue} from "./chapter-ahead.js";
-import {rgbDifference,sample} from "./frame-utils.js";
+import {rgbDifference,sample,pageMatch} from "./frame-utils.js";
 import "./gemini-status.js";
 import "./gemini-connection.js";
 import "./local-service.js";
@@ -154,11 +154,12 @@ async function nativeFrames(tabId,book,frame,count,state,known_positions=[]){
     reference=await createImageBitmap(await (await fetch(frame.image)).blob());
     candidate=await createImageBitmap(await (await fetch(prepared.frames[0].image)).blob());
     const difference=rgbDifference(sample(reference),sample(candidate));
-    state.calibration={difference,native_renderer:true,source_pages:prepared.frames[0].source_pages};
-    if(difference>4.5){const error=new Error("閱讀器繪圖與目前畫面未能對應，已停止預翻譯。");error.calibration=state.calibration;error.comparison={current:frame.image,candidate:prepared.frames[0].image,source:prepared.frames[1]?.image||prepared.frames[0].image};throw error;}
+    const paper=frame.native_pages&&prepared.frames[0].native_pages?pageMatch(prepared.frames[0].page_fingerprints,frame.page_fingerprints):null;
+    state.calibration={difference,native_renderer:true,validation:paper?'native-pages':'viewport',page_difference:paper?.difference,source_pages:prepared.frames[0].source_pages};
+    if(paper?!paper.matched:difference>4.5){const error=new Error("正在校準閱讀器畫面，稍候會自動重試…");error.calibration=state.calibration;error.comparison={current:frame.image,candidate:prepared.frames[0].image,source:prepared.frames[1]?.image||prepared.frames[0].image};throw error;}
     for(const item of prepared.frames){const bitmap=await createImageBitmap(await (await fetch(item.image)).blob());try{item.sample=Array.from(sample(bitmap,96,64));}finally{bitmap.close();}}
     const {resource_urls,...current}=frame;
-    prepared.frames[0]={...prepared.frames[0],...current,source_pages:prepared.frames[0].source_pages,page_identity:prepared.frames[0].page_identity,surface_regions:prepared.frames[0].surface_regions};
+    prepared.frames[0]={...prepared.frames[0],...current,native_pages:prepared.frames[0].native_pages,page_fingerprints:prepared.frames[0].page_fingerprints,source_pages:prepared.frames[0].source_pages,page_identity:prepared.frames[0].page_identity,surface_regions:prepared.frames[0].surface_regions};
     // Transfer one native atlas per message rather than six large PNGs in one
     // executeScript result. Current-page source pixels already arrived in frame.
     if(prepared.native?.native_pages){
@@ -378,7 +379,8 @@ function handleAheadPage(state,tab,message,sendResponse){
   queue.view(message).then(result=>{
     if(state.canceled||ahead.get(tab.id)!==state){sendResponse(stopped());return;}
     if(obsolete()){sendResponse(transitioning());return;}
-    if(result.needs_capture)retargetAhead(tab,state,message);
+    if(result.needs_capture){retargetAhead(tab,state,message);if(state.notice)result={...result,text:state.notice};}
+    else if(!result.stopped)state.notice='';
     sendResponse(result);
   }).catch(()=>{
     if(state.canceled||ahead.get(tab.id)!==state){sendResponse(stopped());return;}

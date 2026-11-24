@@ -40,7 +40,7 @@
       const frame=lastInfo.frame;
       if(layer&&!layer.dataset.nativePages)Object.assign(layer.style,{left:frame.rect.x+"px",top:frame.rect.y+"px",width:frame.rect.width+"px",height:frame.rect.height+"px"});
       if(lastHash!==frame.hash){layer?.remove();layer=null;toggle.hidden=true;shown="";lastHash=frame.hash;}
-      const result=await chrome.runtime.sendMessage({type:"comic:reader:page",run_id:id,page_id:String(frame.position),frame_hash:frame.hash,width:frame.width,height:frame.height,sample:frame.sample,shown});
+      const result=await chrome.runtime.sendMessage({type:"comic:reader:page",run_id:id,page_id:String(frame.position),frame_hash:frame.hash,width:frame.width,height:frame.height,sample:frame.sample,native_pages:frame.native_pages===true,page_fingerprints:frame.page_fingerprints,shown});
       if(id!==run)return;
       if(stateKey(ComicReader.current())!==key){changed();return;}
       if(result?.text)text(result.text);

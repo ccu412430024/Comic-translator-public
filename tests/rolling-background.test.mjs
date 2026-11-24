@@ -7,7 +7,7 @@ for(const file of ['readers/registry.js','readers/bookwalker.js','readers/pixiv.
 new Function(await readFile(new URL('gemini-connection.js',root),'utf8'))();
 const compose=(await readFile(new URL('bookwalker-compose.js',root),'utf8')).replace('"./frame-utils.js"',JSON.stringify(new URL('frame-utils.js',root).href));
 const composeUrl='data:text/javascript;base64,'+Buffer.from(compose).toString('base64');
-const {rgbDifference}=await import(composeUrl);
+const {rgbDifference,pageMatch}=await import(composeUrl);
 const queueSource=(await readFile(new URL('read-ahead.js',root),'utf8')).replace('"./frame-utils.js"',JSON.stringify(composeUrl));
 const {ReadAheadQueue}=await import('data:text/javascript;base64,'+Buffer.from(queueSource).toString('base64'));
 const queueUrl='data:text/javascript;base64,'+Buffer.from(queueSource).toString('base64');
@@ -17,12 +17,12 @@ const source=(await readFile(new URL('background.js',root),'utf8')).replace(/^im
 const cid='11111111-2222-4333-8444-555555555555',book_ref='bookwalker:'+cid;
 const tab={id:7,windowId:1,url:'https://viewer.bookwalker.jp/03/30/viewer.html?cid='+cid};
 
-function harness(connection={}, {sparseOverlay=false,nativeSources=false,bookRef=book_ref,chapterFrames=0,capacityFailures=0}={}){
+function harness(connection={}, {sparseOverlay=false,nativeSources=false,bookRef=book_ref,chapterFrames=0,capacityFailures=0,pageProofs=false,viewportBias=0,wrongProof=false}={}){
   const book_ref=bookRef;
   let current=1,sequence=0,branches=0,blocked=null;
   const calls=[],messages=[],saved={},jobs=new Map();
   const pixels=(tag,width=96,height=64)=>new Uint8ClampedArray(width*height*4).fill(tag);
-  const frame=position=>({position,width:2560,height:1239,rect:{x:0,y:0,width:1280,height:620},hash:'hash-'+position,image:'data:image/png;base64,page-'+position,...(nativeSources?{native_source:{image:'native-private-page-'+position,pages:[{index:position,bbox:[0,0,1440,2048]}]}}:{}),sample:Array.from(pixels(position)),background:'white',source_pages:[position],page_identity:{book_ref,pages:[{index:position,bbox:[0,0,1,1]}]},surface_regions:[{index:position,bbox:[.1,0,.9,1]}]});
+  const frame=position=>({position,width:2560,height:1239,rect:{x:0,y:0,width:1280,height:620},hash:'hash-'+position,image:'data:image/png;base64,page-'+position,...(nativeSources?{native_source:{image:'native-private-page-'+position,pages:[{index:position,bbox:[0,0,1440,2048]}]}}:{}),...(pageProofs?{native_pages:true,page_fingerprints:[{index:position,width:1440,height:2048,rgba:Buffer.alloc(32*48*4,position).toString('base64')}]}:{}),sample:Array.from(pixels(position)),background:'white',source_pages:[position],page_identity:{book_ref,pages:[{index:position,bbox:[0,0,1,1]}]},surface_regions:[{index:position,bbox:[.1,0,.9,1]}]});
   const response=value=>({ok:true,async json(){return value;}});
   const png=tag=>({tag,async arrayBuffer(){return new Uint8Array([tag]).buffer;}});
   const fetch=async(url,options)=>{
@@ -59,14 +59,28 @@ function harness(connection={}, {sparseOverlay=false,nativeSources=false,bookRef
         if(request.files.includes('reader-content.js'))assert.ok(request.files.includes('floating-panel.js')&&request.files.indexOf('floating-panel.js')<request.files.indexOf('reader-content.js'),'Load shared controls before automatic reader');return [];
       }
       if(request.args){const input=request.args[0];if(input.chapter)return [{result:{book_ref,total:chapterFrames}}];if(input.include_native&&!chapterFrames)assert.equal(input.anchor_position,current);const positions=Array.from({length:input.count+1},(_,i)=>input.position+i*2);
-        return [{result:{book_ref,positions,frames:positions.filter(p=>p===input.position||!input.known_positions?.includes(p)).map(p=>{const value=frame(p);if(!input.include_native)delete value.native_source;return value;}),native:{ready:true,...(nativeSources?{native_pages:true}:{})}}}];}
+        return [{result:{book_ref,positions,frames:positions.filter(p=>p===input.position||!input.known_positions?.includes(p)).map(p=>{const value=frame(p);value.image='data:image/png;base64,page-'+(p+viewportBias);if(wrongProof&&value.page_fingerprints)value.page_fingerprints[0].index++;if(!input.include_native)delete value.native_source;return value;}),native:{ready:true,...(nativeSources?{native_pages:true}:{})}}}];}
       return [{result:{frame:frame(current),book_ref}}];
     }}};
-  const factory=new Function('chrome','fetch','createImageBitmap','btoa','setTimeout','rgbDifference','sample','ReadAheadQueue','ChapterReadAheadQueue','crypto',source+'\nreturn {startAhead,ahead,retargetAhead,restoreAhead,stopAhead,releaseGpu,running,currentStableFrame,handleAheadPage};');
-  const api=factory(chrome,fetch,async blob=>({tag:blob.tag,width:2560,height:1239,close(){}}),value=>Buffer.from(value,'binary').toString('base64'),setTimeout,rgbDifference,(bitmap,w=160,h=96)=>pixels(bitmap.tag,w,h),ReadAheadQueue,ChapterReadAheadQueue,{randomUUID:()=> 'run'});
+  const factory=new Function('chrome','fetch','createImageBitmap','btoa','setTimeout','rgbDifference','pageMatch','sample','ReadAheadQueue','ChapterReadAheadQueue','crypto',source+'\nreturn {startAhead,ahead,retargetAhead,restoreAhead,stopAhead,releaseGpu,running,currentStableFrame,handleAheadPage};');
+  const api=factory(chrome,fetch,async blob=>({tag:blob.tag,width:2560,height:1239,close(){}}),value=>Buffer.from(value,'binary').toString('base64'),setTimeout,rgbDifference,pageMatch,(bitmap,w=160,h=96)=>pixels(bitmap.tag,w,h),ReadAheadQueue,ChapterReadAheadQueue,{randomUUID:()=> 'run'});
   return {api,calls,messages,saved,frame,set current(value){current=value;},get state(){return api.ahead.get(7);},blockJob(){let release;const promise=new Promise(resolve=>{release=resolve;});blocked={promise};return release;}};
 }
 const options={book_ref,prefetch_count:2,mode:'standard',ocr_model:'nar',translator:'gemini',model:'gemini-test',catalogue_id:'catalogue-a',catalogue_epoch:'epoch-a'};
+
+test('native paper checks pass genuine content despite viewport sampling drift',async()=>{
+  const h=harness({}, {nativeSources:true,pageProofs:true,viewportBias:10});await h.api.startAhead(tab,options);
+  assert.equal(h.state.calibration.difference,10);assert.equal(h.state.calibration.page_difference,0);
+  assert.equal(h.state.calibration.validation,'native-pages');
+  const displayed=await h.state.queue.view({page_id:'3',sample:h.frame(3).sample,native_pages:true,page_fingerprints:h.frame(3).page_fingerprints});
+  assert.ok(displayed.image);assert.ok(!displayed.needs_capture);
+});
+
+test('a wrong source page is rejected even when its composed viewport looks identical',async()=>{
+  const h=harness({}, {nativeSources:true,pageProofs:true,wrongProof:true});await h.api.startAhead(tab,options);
+  assert.equal(h.state.calibration.difference,0);assert.match(h.state.notice,/校準/);
+  assert.ok(!h.calls.some(c=>c.path==='/api/jobs'));
+});
 
 test('page probes during old-queue shutdown keep watching and then display the replacement queue',async()=>{
   const h=harness({}, {nativeSources:true});await h.api.startAhead(tab,options);

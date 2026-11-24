@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
 import {readFile} from 'node:fs/promises';
-const files=['native-source.js','readers/registry.js','readers/kadocomi-meta.js','readers/kadocomi.js','readers/kadocomi-image.js','readers/kadocomi-native.js'];
+const files=['native-source.js','page-fingerprint.js','readers/registry.js','readers/kadocomi-meta.js','readers/kadocomi.js','readers/kadocomi-image.js','readers/kadocomi-native.js'];
 const sources=Object.fromEntries(await Promise.all(files.map(async f=>[f,await readFile(new URL('../chrome-extension/'+f,import.meta.url),'utf8')])));
 const work='KC_000001_S',code=n=>'KC_'+String(n).padStart(16,'0')+'_E',chapter=code(100),ref='kadocomi:episode:'+chapter;
 const plain=x=>JSON.parse(JSON.stringify(x));
@@ -14,9 +14,9 @@ function harness({status=200,host='cdn.comic-walker.com',stale=false,rank=2}={})
   {queryKey:['/api/contents/details/work',{workCode:work}],state:{data:detail}},
   {queryKey:['/api/contents/details/episode',{workCode:work,episodeCode:chapter}],state:{data:{episode}}}]}};
  const value={expiresAt:new Date(Date.now()+60000).toISOString(),manuscripts:Array.from({length:7},(_,index)=>({page:index+1,width:600,height:800,drmMode:'raw',drmHash:'',drmImageUrl:'https://'+host+'/page/'+index}))};
- class Canvas{constructor(){this.width=0;this.height=0;}getContext(){return {fillRect(){},drawImage:(...args)=>draws.push(args)};}toDataURL(){return 'data:image/png;base64,c3ludGhldGlj';}}
+ class Canvas{constructor(){this.width=0;this.height=0;}getContext(){return {fillRect(){},drawImage:(...args)=>draws.push(args),getImageData:()=>({data:new Uint8ClampedArray(32*48*4).fill(255)})};}toDataURL(){return 'data:image/png;base64,c3ludGhldGlj';}}
  const href='https://comic-walker.com/detail/'+work+'/episodes/'+chapter+'?episodeType=first';
- const env={URL,URLSearchParams,AbortSignal,Uint8Array,Blob,location:{href,pathname:new URL(href).pathname,search:'?episodeType=first'},
+ const env={URL,URLSearchParams,AbortSignal,Uint8Array,Uint8ClampedArray,OffscreenCanvas:Canvas,btoa:s=>Buffer.from(s,'binary').toString('base64'),Blob,location:{href,pathname:new URL(href).pathname,search:'?episodeType=first'},
   document:{querySelector:q=>q==='#__NEXT_DATA__'?{textContent:JSON.stringify({props:{pageProps:props}})}:null,createElement:()=>new Canvas()},
   async fetch(url,options){calls.push({url:String(url),options});if(String(url).startsWith('/api/'))return {ok:status===200,status,json:async()=>value};return {ok:true,arrayBuffer:async()=>new Uint8Array([1,2,3]).buffer};},
   createImageBitmap:async()=>({width:600,height:800,close(){closes.push(true);}})};

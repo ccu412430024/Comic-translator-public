@@ -1,4 +1,4 @@
-import {rgbDifference} from "./frame-utils.js";
+import {rgbDifference,pageMatch} from "./frame-utils.js";
 
 function queueFull(error){
   return error.code==='reader_queue_full'&&error.retryable===true||
@@ -12,8 +12,11 @@ export class ReadAheadQueue{
     this.session="";this.canceled=false;this.error="";this.refillError="";
     this.processing=null;this.refilling=null;this.lastRefilled=this.current;this.retryAt=0;
     this.frames=history.filter(f=>{
-      if(!f.translated||!f.activated||f.width!==frames[0].width||f.height!==frames[0].height)return false;
+      if(!f.translated||!f.activated)return false;
       const incoming=frames.find(p=>p.position===f.position);
+      const paper=incoming&&f.native_pages&&incoming.native_pages?pageMatch(f.page_fingerprints,incoming.page_fingerprints):null;
+      if(paper)return paper.matched;
+      if(f.width!==frames[0].width||f.height!==frames[0].height)return false;
       return !incoming||rgbDifference(f.sample,incoming.sample)<=4.5;
     }).map(f=>({...f,historical:true}));
     this.windowPositions=frames.map(f=>f.position);
@@ -29,7 +32,9 @@ export class ReadAheadQueue{
     for(const incoming of frames){
       const old=this.frames.find(f=>f.position===incoming.position);
       if(old){
-        if(old.width!==incoming.width||old.height!==incoming.height||rgbDifference(old.sample,incoming.sample)>4.5)throw new Error("預翻譯版面已改變，正在重新對應目前畫面。");
+        const paper=old.native_pages&&incoming.native_pages?pageMatch(old.page_fingerprints,incoming.page_fingerprints):null;
+        if(paper?!paper.matched:old.width!==incoming.width||old.height!==incoming.height||rgbDifference(old.sample,incoming.sample)>4.5)throw new Error("預翻譯版面已改變，正在重新對應目前畫面。");
+        if(paper)for(const key of ['width','height','sample','surface_regions','page_identity','page_fingerprints','source_pages'])old[key]=incoming[key];
         if(!old.job&&!old.image){old.image=incoming.image;old.native_source=incoming.native_source;}
         continue;
       }
@@ -140,11 +145,12 @@ export class ReadAheadQueue{
     return (!replenishing&&!future.length?this.endLabel+" · ":`自動預翻 ${ready}/${replenishing?this.lookAhead:future.length} · `)+this.capacityStatus()+(running>1?`${running} 個畫面處理中 · `:"")+(retry?`後頁：${retry.job.message} · `:"");
   }
   capacityStatus(){return this.frames.some(f=>f.waitingForSlot)?'等待本機工作空位 · ':'';}
-  async view({page_id,sample,shown,width,height}){
+  async view({page_id,sample,shown,width,height,native_pages,page_fingerprints}){
     if(this.canceled)return {stopped:true,text:"自動翻譯已停止。"};
     const frame=this.frames.find(f=>String(f.position)===page_id);
     if(!frame)return {needs_capture:true,text:"正在以目前畫面重新安排自動翻譯…"};
-    if(width&&width!==frame.width||height&&height!==frame.height||!Array.isArray(sample)||sample.length!==96*64*4||rgbDifference(frame.sample,sample)>4.5)return {needs_capture:true,text:"正在等待閱讀器畫面載入，或畫面已變更。"};
+    const paper=frame.native_pages&&native_pages?pageMatch(frame.page_fingerprints,page_fingerprints):null;
+    if(paper?!paper.matched:width&&width!==frame.width||height&&height!==frame.height||!Array.isArray(sample)||sample.length!==96*64*4||rgbDifference(frame.sample,sample)>4.5)return {needs_capture:true,text:"正在等待閱讀器畫面載入，或畫面已變更。"};
     this.current=frame.position;
     if(!frame.job&&!frame.image&&!frame.translated)return {needs_capture:true,text:"正在重新取得目前畫面…"};
     if(this.error&&!frame.translated)return {text:this.status()+this.error};

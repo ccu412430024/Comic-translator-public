@@ -112,6 +112,14 @@ class ChapterTasks:
         analysis['physical_hashes']=physical_hashes(decoded['_native_image'],decoded['_native_pages'])
         metadata=dict(position=position,width=payload['width'],height=payload['height'],source_pages=[p['index'] for p in identity['pages']],
             sample_b64=base64.b64encode(bytes(samples)).decode(),page_identity={k:v for k,v in identity.items() if k!='chapter_order'})
+        fingerprints=payload.get('page_fingerprints')
+        if payload.get('native_pages') is True and isinstance(fingerprints,list) and len(fingerprints)==len(identity['pages']):
+            try:
+                if sorted(p['index'] for p in fingerprints)!=sorted(p['index'] for p in identity['pages']):raise ValueError()
+                for p in fingerprints:
+                    if not all(type(p.get(k)) is int and 16<=p[k]<=8192 for k in ('width','height')) or len(base64.b64decode(p['rgba'],validate=True))!=32*48*4:raise ValueError()
+                metadata.update(native_pages=True,page_fingerprints=[{k:p[k] for k in ('index','width','height','rgba')} for p in fingerprints])
+            except (ValueError,TypeError,KeyError):raise ValueError('原始頁圖比對資料無效') from None
         if isinstance(payload.get('surface_regions'),list) and len(payload['surface_regions'])<=2:metadata['surface_regions']=deepcopy(payload['surface_regions'])
         cache=task['sources']
         try:

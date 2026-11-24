@@ -19,7 +19,7 @@ export class ChapterReadAheadQueue extends ReadAheadQueue {
     for(const f of value.frames){
       // Fingerprints are reacquired from the bounded local task. Keeping 200
       // raw samples plus job metrics would exceed Chrome's session quota.
-      delete f.sample;delete f.sample_b64;
+      delete f.sample;delete f.sample_b64;delete f.page_fingerprints;
       if(f.job)f.job={id:f.job.id,state:f.job.state};
       if(f.page_identity){const {chapter_order,...identity}=f.page_identity;f.page_identity=identity;}
       // Unsubmitted frames refer to sources retained by the local service.
