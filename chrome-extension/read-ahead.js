@@ -1,5 +1,10 @@
 import {rgbDifference} from "./frame-utils.js";
 
+function queueFull(error){
+  return error.code==='reader_queue_full'&&error.retryable===true||
+    error.status===400&&error.message==='目前已有五張圖片等待處理，請稍後再試';
+}
+
 export class ReadAheadQueue{
   constructor({id,book_ref,options,frames,history=[],lookAhead=frames.length-1,refill=null,api,image,onUpdate=()=>{},endLabel="已到書末",delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){
     Object.assign(this,{id,book_ref,options,api,image,delay,onUpdate,refill,lookAhead,endLabel});
@@ -25,7 +30,7 @@ export class ReadAheadQueue{
       const old=this.frames.find(f=>f.position===incoming.position);
       if(old){
         if(old.width!==incoming.width||old.height!==incoming.height||rgbDifference(old.sample,incoming.sample)>4.5)throw new Error("預翻譯版面已改變，正在重新對應目前畫面。");
-        if(!old.job&&!old.image)old.image=incoming.image;
+        if(!old.job&&!old.image){old.image=incoming.image;old.native_source=incoming.native_source;}
         continue;
       }
       this.frames.push(Object.assign(incoming,{foreground:incoming.position===this.origin}));
@@ -88,7 +93,17 @@ export class ReadAheadQueue{
     }
     if(this.canceled||this.error)return;
     frame.session=frame.foreground?"":this.session;
-    frame.job=await this.api(frame.foreground?"/api/jobs":`/api/prefetch/${this.session}/pages`,frame.foreground?{...this.options,image:frame.image,native_source:frame.native_source,page_identity:frame.page_identity}:{image:frame.image,native_source:frame.native_source,page_id:String(frame.position),page_identity:frame.page_identity});
+    while(!this.canceled&&!this.error&&!frame.job){
+      try{
+        frame.job=await this.api(frame.foreground?"/api/jobs":`/api/prefetch/${this.session}/pages`,frame.foreground?{...this.options,image:frame.image,native_source:frame.native_source,page_identity:frame.page_identity}:{image:frame.image,native_source:frame.native_source,page_id:String(frame.position),page_identity:frame.page_identity});
+      }catch(error){
+        if(!queueFull(error))throw error;
+        if(!frame.waitingForSlot){frame.waitingForSlot=true;this.onUpdate();}
+        await this.delay(Math.max(250,Math.min(3000,Number(error.retry_after_ms)||1000)));
+      }
+    }
+    frame.waitingForSlot=false;
+    if(!frame.job)return;
     delete frame.native_source;
     if(this.canceled||this.error)await this.api(`/api/jobs/${frame.job.id}/cancel`,{}).catch(()=>{});
     this.onUpdate();
@@ -122,8 +137,9 @@ export class ReadAheadQueue{
     const replenishing=this.current!==this.lastRefilled;
     const running=this.frames.filter(f=>!f.foreground&&f.job&&["queued","running"].includes(f.job.state)).length;
     const retry=this.frames.find(f=>f.position>this.current&&f.job?.state==="running"&&f.job?.stage==="retry");
-    return (!replenishing&&!future.length?this.endLabel+" · ":`自動預翻 ${ready}/${replenishing?this.lookAhead:future.length} · `)+(running>1?`${running} 個畫面處理中 · `:"")+(retry?`後頁：${retry.job.message} · `:"");
+    return (!replenishing&&!future.length?this.endLabel+" · ":`自動預翻 ${ready}/${replenishing?this.lookAhead:future.length} · `)+this.capacityStatus()+(running>1?`${running} 個畫面處理中 · `:"")+(retry?`後頁：${retry.job.message} · `:"");
   }
+  capacityStatus(){return this.frames.some(f=>f.waitingForSlot)?'等待本機工作空位 · ':'';}
   async view({page_id,sample,shown,width,height}){
     if(this.canceled)return {stopped:true,text:"自動翻譯已停止。"};
     const frame=this.frames.find(f=>String(f.position)===page_id);

@@ -43,7 +43,7 @@ let captureQueue=Promise.resolve();
 let controlEpoch=0,releaseTask=null;
 async function api(path,data){
   const response=await fetch(SERVER+path,data===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
-  const value=await response.json();if(!response.ok)throw new Error(value.error||"本機服務處理失敗");return value;
+  const value=await response.json();if(!response.ok)throw Object.assign(new Error(value.error||"本機服務處理失敗"),{status:response.status,code:value.code,retryable:value.retryable===true,retry_after_ms:value.retry_after_ms});return value;
 }
 async function notify(tabId,message){try{return await chrome.tabs.sendMessage(tabId,message);}catch{return null;}}
 async function active(tab){const [current]=await chrome.tabs.query({active:true,windowId:tab.windowId});return current?.id===tab.id;}

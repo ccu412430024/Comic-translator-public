@@ -8,12 +8,13 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from unittest.mock import patch
 import zipfile
 
 from PIL import Image
 
 from comic_pipeline.detection import group_paddle_lines
-from comic_pipeline.reader import ReaderService, decode_image, png_bytes
+from comic_pipeline.reader import ReaderService, QueueFull, decode_image, png_bytes
 from comic_pipeline.reader_http import ReaderHTTPServer, extension_id
 
 
@@ -214,11 +215,20 @@ class ReaderHTTPTests(unittest.TestCase):
             self.assertIn("comic-translator/floating-panel.js", opened.namelist())
             self.assertIn("comic-translator/readers/registry.js", opened.namelist())
             self.assertIn("comic-translator/readers/pixiv-native.js", opened.namelist())
+
             manifest = json.loads(opened.read("comic-translator/manifest.json"))
             self.assertEqual(manifest["host_permissions"], ["http://127.0.0.1:8765/*"])
             self.assertTrue(all(Path(name).suffix in {".json", ".js", ".html", ".css", ".md"}
                                 for name in opened.namelist()))
         self.assertEqual(self.request("GET", "/../../.env")[0], 404)
+
+    def test_local_queue_capacity_is_a_structured_retryable_rejection_before_job_creation(self):
+        with patch.object(self.server.service,'submit',side_effect=QueueFull('本機翻譯工作已滿')):
+            status,headers,body=self.request('POST','/api/jobs',payload(),self.origin)
+        value=json.loads(body)
+        self.assertEqual(status,429);self.assertEqual(headers['Retry-After'],'1')
+        self.assertEqual(value['code'],'reader_queue_full');self.assertTrue(value['retryable'])
+        self.assertEqual(value['retry_after_ms'],1000);self.assertNotIn('id',value)
 
     def test_built_in_demos_and_overlay_harness_never_serve_private_samples(self):
         public = png_bytes(Image.new("RGB", (32, 48), "white"))

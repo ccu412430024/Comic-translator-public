@@ -9,6 +9,65 @@ const source=(await readFile(new URL('read-ahead.js',base),'utf8')).replace('"./
 const {ReadAheadQueue}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
 const sample=()=>Array(96*64*4).fill(0);
 
+function capacityHarness({legacy=false}={}){
+  let open=false,release;const gate=new Promise(resolve=>release=resolve),calls=[],accepted=[];
+  const frames=Array.from({length:6},(_,i)=>({position:1+i*2,image:'page-'+(1+i*2),native_source:{image:'native-'+i},sample:sample()}));
+  const queue=new ReadAheadQueue({id:'capacity',book_ref:'book',options:{prefetch_parallelism:5},frames,
+    delay:async()=>gate,
+    api:async(path,data)=>{
+      calls.push({path,data});if(path==='/api/prefetch')return {id:'capacity'};
+      if(path.endsWith('/activate')||path.endsWith('/cancel'))return {};
+      if(path.endsWith('/pages')&&!open)throw legacy?Object.assign(Error('目前已有五張圖片等待處理，請稍後再試'),{status:400}):Object.assign(Error('本機翻譯工作已滿'),{code:'reader_queue_full',retryable:true,status:429,retry_after_ms:1000});
+      const id='job-'+(data.page_id||'1');accepted.push(id);return {id,state:'done',metrics:{}};
+    },image:async job=>'translated-'+job.id});
+  const until=async predicate=>{for(let i=0;i<60;i++){if(predicate())return;await new Promise(r=>setImmediate(r));}assert.fail('capacity condition did not become ready');};
+  return {queue,calls,accepted,until,open(){open=true;release();}};
+}
+
+for(const legacy of [false,true])test(`local capacity waits and resumes five-page prefetch, preserving native pixels (legacy=${legacy})`,async()=>{
+  const h=capacityHarness({legacy}),processing=h.queue.start();
+  await h.until(()=>h.queue.frames.some(f=>f.waitingForSlot));
+  const shown=await h.queue.view({page_id:'1',sample:sample()});
+  assert.match(shown.text,/等待本機工作空位/);assert.ok(shown.image);assert.equal(h.queue.error,'');
+  assert.ok(h.queue.frames[1].native_source,'A rejected upload must retain its original source');
+  h.open();await processing;
+  assert.equal(h.queue.ready,6);assert.equal(h.queue.error,'');
+  assert.equal(new Set(h.accepted).size,6);assert.equal(h.accepted.length,6);
+  assert.ok(!h.calls.some(c=>c.path.endsWith('/cancel')));
+  const retries=h.calls.filter(c=>c.path.endsWith('/pages')&&c.data.page_id==='3');
+  assert.equal(retries.length,2);assert.equal(retries[0].data.native_source.image,retries[1].data.native_source.image);
+});
+
+test('stop while waiting for a local slot cannot submit a late job',async()=>{
+  const h=capacityHarness(),processing=h.queue.start();
+  await h.until(()=>h.queue.frames.some(f=>f.waitingForSlot));
+  const count=h.calls.filter(c=>c.path.endsWith('/pages')).length;
+  await h.queue.stop();h.open();await processing;
+  assert.equal(h.calls.filter(c=>c.path.endsWith('/pages')).length,count);
+  assert.deepEqual(h.accepted,['job-1']);assert.ok(h.queue.frames.every(f=>!f.translated));
+});
+
+test('provider quota errors are not retried as local slot contention',async()=>{
+  let attempts=0,delays=0;
+  const queue=new ReadAheadQueue({id:'quota',book_ref:'book',options:{},frames:[{position:1,image:'page',sample:sample()}],
+    api:async()=>{attempts++;throw Object.assign(Error('Vertex HTTP 429 quota'),{status:429,retryable:true,code:'provider_quota'});},
+    delay:async()=>{delays++;},image:async()=>''});
+  await queue.start();assert.equal(attempts,1);assert.equal(delays,0);assert.match(queue.error,/429/);
+});
+
+test('a restored unsubmitted page reacquires native pixels before resuming',async()=>{
+  const uploads=[];
+  const frames=[{position:1,sample:sample(),foreground:true,activated:true,job:{id:'old',state:'done',metrics:{}},translated:'shown'},
+    {position:3,sample:sample(),foreground:false,waitingForSlot:true}];
+  const queue=new ReadAheadQueue({id:'restore',book_ref:'book',frames,options:{},
+    api:async(path,data)=>{uploads.push({path,data});return {id:'new',state:'done',metrics:{}};},image:async()=> 'new overlay',
+    refill:async()=>({positions:[1,3],frames:[{position:3,sample:sample(),image:'viewport png',native_source:{image:'original png'}}]})});
+  queue.restore({origin:1,current:1,session:'branch',windowPositions:[1,3],lookAhead:1},frames);
+  await queue.view({page_id:'1',sample:sample()});await queue.refilling;await queue.start();
+  assert.equal(uploads.length,1);assert.equal(uploads[0].data.native_source.image,'original png');
+  assert.equal(queue.frames[0].job.id,'old');assert.equal(queue.ready,2);
+});
+
 test('spread candidates include both directions and single page; layout preserves aspect ratio',()=>{
   const candidates=plans(137,new Map([135,136,137,138].map(n=>[n,{}])));
   assert.ok(candidates.some(p=>p.pages.join(',')==='137,136'&&p.step===2));

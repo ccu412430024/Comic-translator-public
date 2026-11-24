@@ -12,7 +12,7 @@ export class ChapterReadAheadQueue extends ReadAheadQueue {
   }
   status(){
     const running=this.frames.filter(f=>['queued','running'].includes(f.job?.state)).length;
-    return `整話翻譯 ${this.ready}/${this.frames.length} · `+(running?`${running} 個畫面處理中 · `:'');
+    return `整話翻譯 ${this.ready}/${this.frames.length} · `+this.capacityStatus()+(running?`${running} 個畫面處理中 · `:'');
   }
   snapshot(){
     const value=super.snapshot();value.chapter=true;

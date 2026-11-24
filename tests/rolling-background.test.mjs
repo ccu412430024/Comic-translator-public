@@ -17,7 +17,7 @@ const source=(await readFile(new URL('background.js',root),'utf8')).replace(/^im
 const cid='11111111-2222-4333-8444-555555555555',book_ref='bookwalker:'+cid;
 const tab={id:7,windowId:1,url:'https://viewer.bookwalker.jp/03/30/viewer.html?cid='+cid};
 
-function harness(connection={}, {sparseOverlay=false,nativeSources=false,bookRef=book_ref,chapterFrames=0}={}){
+function harness(connection={}, {sparseOverlay=false,nativeSources=false,bookRef=book_ref,chapterFrames=0,capacityFailures=0}={}){
   const book_ref=bookRef;
   let current=1,sequence=0,branches=0,blocked=null;
   const calls=[],messages=[],saved={},jobs=new Map();
@@ -37,6 +37,7 @@ function harness(connection={}, {sparseOverlay=false,nativeSources=false,bookRef
     if(path.startsWith('/api/chapters/'))return response({state:'ready',uploaded_frames:calls.filter(c=>c.path.endsWith('/frames')&&c.data).length});
     if(path==='/api/prefetch')return response({id:'branch-'+(++branches)});
     if(path==='/api/jobs'||path.endsWith('/pages')){
+      if(path.endsWith('/pages')&&capacityFailures-->0)return {ok:false,status:400,async json(){return {error:'目前已有五張圖片等待處理，請稍後再試'};}};
       const position=Number(data.page_id||data.image.match(/page-(\d+)/)[1]);
       const job={id:'job-'+(++sequence),state:'done',metrics:{},image_url:'/image/'+position,...(sparseOverlay?{overlay_url:'/overlay/'+position}:{})};jobs.set(job.id,job);return response(job);
     }
@@ -66,6 +67,16 @@ function harness(connection={}, {sparseOverlay=false,nativeSources=false,bookRef
   return {api,calls,messages,saved,frame,set current(value){current=value;},get state(){return api.ahead.get(7);},blockJob(){let release;const promise=new Promise(resolve=>{release=resolve;});blocked={promise};return release;}};
 }
 const options={book_ref,prefetch_count:2,mode:'standard',ocr_model:'nar',translator:'gemini',model:'gemini-test',catalogue_id:'catalogue-a',catalogue_epoch:'epoch-a'};
+
+test('background preserves legacy local-full metadata and automatically continues five-page native prefetch',async()=>{
+  const h=harness({}, {nativeSources:true,capacityFailures:1});
+  await h.api.startAhead(tab,{...options,prefetch_count:5,prefetch_parallelism:5});
+  assert.equal(h.state.queue.error,'');assert.equal(h.state.queue.ready,6);
+  const uploads=h.calls.filter(c=>c.path.endsWith('/pages'));
+  assert.equal(uploads.length,6);assert.deepEqual(uploads[0].data,uploads[1].data);
+  assert.ok(uploads.every(c=>c.data.native_source));
+  assert.ok(!h.calls.some(c=>c.path.endsWith('/cancel')));
+});
 
 test('native source atlases travel with foreground and future jobs but never enter session storage',async()=>{
   const h=harness({}, {nativeSources:true});await h.api.startAhead(tab,options);

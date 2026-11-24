@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 import zipfile
 import threading
 
-from .reader import ReaderService, decode_image, png_bytes
+from .reader import ReaderService, QueueFull, decode_image, png_bytes
 from .reader_frame import FRAME_POLICY
 from .reader_orientation import ORIENTATION_POLICY
 from .lama_cleanup import VERSION as LAMA_CLEANUP_VERSION
@@ -95,8 +95,8 @@ class ReaderHandler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass  # A closed browser tab is a normal cancellation.
 
-    def json(self, status, value):
-        self.send(status, json.dumps(value, ensure_ascii=False).encode("utf-8"))
+    def json(self, status, value,extra=None):
+        self.send(status, json.dumps(value, ensure_ascii=False).encode("utf-8"),extra=extra)
 
     def discard_small_body(self):
         # On Windows, closing a rejected POST with unread bytes can reset the
@@ -127,7 +127,7 @@ class ReaderHandler(BaseHTTPRequestHandler):
             return self.json(403, {"error": "不允許的來源"})
         path = urlsplit(self.path).path
         if path == "/api/health":
-            return self.json(200, dict(app="comic-reader", version="0.27.1", ready=True,database="sqlite",database_ready=True,
+            return self.json(200, dict(app="comic-reader", version="0.27.2", ready=True,database="sqlite",database_ready=True,
                                        extension_id=extension_id(), processing_frame_policy=FRAME_POLICY,
                                        text_direction_policy=ORIENTATION_POLICY, lama_cleanup_version=LAMA_CLEANUP_VERSION,
                                        source_layout_policy=SOURCE_LAYOUT_POLICY, text_render_policy=TEXT_RENDER_POLICY,
@@ -347,6 +347,8 @@ class ReaderHandler(BaseHTTPRequestHandler):
             if len(parts) == 4 and parts[:2] == ["api", "jobs"] and parts[3] == "cancel":
                 return self.json(200, self.server.service.cancel(parts[2]) or {"state": "missing"})
             self.json(404, {"error": "找不到這個功能"})
+        except QueueFull as exc:
+            self.json(429,dict(error=str(exc),code=exc.code,retryable=True,retry_after_ms=exc.retry_after_ms),extra={'Retry-After':'1'})
         except GeminiError as exc:
             self.json(502, {"error": str(exc)})
         except Conflict as exc:

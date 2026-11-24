@@ -46,6 +46,12 @@ MAX_IMAGE_BYTES = 12*1024*1024
 MAX_PIXELS = 20_000_000
 
 
+class QueueFull(ValueError):
+    """No job was admitted; clients may retry after existing work drains."""
+    code='reader_queue_full'
+    retry_after_ms=1000
+
+
 def decode_image(value):
     if not isinstance(value, str) or len(value) > MAX_IMAGE_BYTES*4//3+200:
         raise ValueError("圖片太大，請縮小擷取範圍")
@@ -928,7 +934,7 @@ class ReaderService:
                 self.cache.move_to_end(signature)
                 return self.jobs[previous].public()
             if sum(job.state in {"queued", "running"} for job in self.jobs.values()) >= MAX_PREFETCH:
-                raise ValueError("目前已有五張圖片等待處理，請稍後再試")
+                raise QueueFull("本機翻譯工作暫時已滿，請稍候")
             job = Job(secrets.token_hex(12), cache_group=group, catalogue_id=catalogue.get("catalogue_id", ""), work_id=work_id)
             self.jobs[job.id] = job
             pool=self.prefetch_pool if _prefetch else self.pool
