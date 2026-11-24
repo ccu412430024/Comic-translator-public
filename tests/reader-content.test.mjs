@@ -37,6 +37,14 @@ test('completed translations follow successive pages and unchanged pages reuse t
   for(const position of [2,3]){h.state.position=position;await h.tick();assert.equal(h.layer().painted,position);assert.match(h.status(),new RegExp('ready-'+position));}
 });
 
+test('a temporary rebase response keeps the page watcher alive until the new overlay arrives',async()=>{
+  const h=harness();await h.start();await h.tick();assert.equal(h.layer().painted,1);
+  h.state.position=2;h.state.response=()=>({text:'正在重新對應閱讀畫面，自動翻譯會繼續…'});
+  await h.tick();assert.equal(h.layer(),undefined);assert.match(h.status(),/重新對應/);
+  h.state.response=null;await h.tick();assert.equal(h.layer().painted,2);
+  h.state.position=3;await h.tick();assert.equal(h.layer().painted,3);
+});
+
 test('automatic overlay maps provider page regions through the current reader viewport',async()=>{
   const h=harness();vm.runInContext(nativeLayer,h.env);
   h.state.response=message=>({text:'native-ready',job_id:'native-'+message.page_id,image:'translation-'+message.page_id,

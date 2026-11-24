@@ -218,7 +218,8 @@ async function retargetAhead(tab,state,message){
     const history=state.queue?.history()||[];
     const prepared=await nativeFrames(tab.id,ticket.book_ref,ticket.frame,state.options.prefetch_count,state,history.map(f=>f.position));
     if(state.canceled)return;
-    await state.queue?.stop();if(state.canceled)return;
+    const previous=state.queue;state.queue=null;
+    await previous?.stop();if(state.canceled)return;
     if(state.payload.chapter_id)state.reflow=true;
     state.queue=aheadQueue(tab,state,prepared,history);state.notice="";state.captureCandidate=null;
     state.queue.start();await reportAhead(state);
@@ -365,10 +366,24 @@ async function verifyPage(tab,message){
   finally{await notify(tab.id,{type:"comic:restore",token:message.token});checking.delete(tab.id);}
 }
 function handleAheadPage(state,tab,message,sendResponse){
+  const stopped=()=>({stopped:true,text:'自動翻譯已停止。'});
+  const transitioning=()=>({text:state.notice||'正在重新對應閱讀畫面，自動翻譯會繼續…'});
+  if(state.canceled){sendResponse(stopped());return;}
   if(state.error){sendResponse({stopped:true,text:state.error});return;}
   if(!globalThis.ComicReaders.matches(tab.url,state.options.book_ref)){stopAhead(tab.id);sendResponse({stopped:true,text:"書籍或章節已變更，自動翻譯已停止。"});return;}
+  if(state.rebasing){sendResponse(transitioning());return;}
   if(!state.queue){if(state.payload&&!state.chapterFailed)retargetAhead(tab,state,message);sendResponse({text:state.notice||"正在準備自動翻譯…"});return;}
-  state.queue.view(message).then(result=>{if(result.needs_capture)retargetAhead(tab,state,message);sendResponse(result);}).catch(()=>sendResponse({stopped:true,text:"自動翻譯已失效，請重新開始。"}));
+  const queue=state.queue;
+  const obsolete=()=>state.rebasing||state.queue!==queue;
+  queue.view(message).then(result=>{
+    if(state.canceled||ahead.get(tab.id)!==state){sendResponse(stopped());return;}
+    if(obsolete()){sendResponse(transitioning());return;}
+    if(result.needs_capture)retargetAhead(tab,state,message);
+    sendResponse(result);
+  }).catch(()=>{
+    if(state.canceled||ahead.get(tab.id)!==state){sendResponse(stopped());return;}
+    sendResponse(obsolete()?transitioning():{stopped:true,text:"自動翻譯已失效，請重新開始。"});
+  });
 }
 chrome.tabs.onRemoved?.addListener(tabId=>{stopAhead(tabId).catch(()=>{});});
 chrome.tabs.onUpdated?.addListener((tabId,change)=>{if(change.status==="loading")stopAhead(tabId).catch(()=>{});});

@@ -1,6 +1,6 @@
 {
   "format": "comic-public-snapshot-v1",
-  "version": "0.27.2",
+  "version": "0.27.3",
   "license": "unspecified",
   "files": [
     {
@@ -33,7 +33,7 @@
     },
     {
       "path": "CHANGELOG.md",
-      "sha256": "780352c3be5c459fc1b3845ef52ef35666c3d27215896ec35661f4a6ae5bb0d5"
+      "sha256": "799aa754570469ccdeb746d7073d487d34454aa3a19cc165fb0db41d2fcb0a16"
     },
     {
       "path": "DISTRIBUTION.md",
@@ -41,7 +41,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "e52048f9dc1b5b44b3765928e5a94474ba4883da7e6d60dda0bdb74b1c266a4e"
+      "sha256": "35b8db8f334c3351f224da0518e9bcf3b87125caad1b2aeb2370d5bcc26a6332"
     },
     {
       "path": "SECURITY.md",
@@ -53,11 +53,11 @@
     },
     {
       "path": "chrome-extension/README.md",
-      "sha256": "fe66b03acc101ff54bb1dbe58d231b75cc63cb069a5808ede61bdd49ef8a9ce3"
+      "sha256": "f4f4e2bf9f19be78760296504322340dc46b27e9270d736cdd7c282cfb2bd4fb"
     },
     {
       "path": "chrome-extension/background.js",
-      "sha256": "a8c96b378087b05edda8b5884ca3da35515fd1f0f1beffd8baeb1b0e1cd77646"
+      "sha256": "92ea8115e8c830640fd4669ee16ffc0342e11691ee2a803d369773a201d6e6d0"
     },
     {
       "path": "chrome-extension/book-context.js",
@@ -121,7 +121,7 @@
     },
     {
       "path": "chrome-extension/manifest.json",
-      "sha256": "de22766c7a4c9e1893dec2831bfca02bbf351d2786b317b4beb42b606817d12f"
+      "sha256": "d71673ca83175644b3855ff97dbb750818ebd6a7b168f8e094bf8112a47c7b7f"
     },
     {
       "path": "chrome-extension/model-picker.js",
@@ -665,11 +665,11 @@
     },
     {
       "path": "tests/reader-content.test.mjs",
-      "sha256": "7c58b7f00ba0734d63e32a8b55b515a62d27220bdfe23d6bf4c341a552ef9c07"
+      "sha256": "c5f7fed91ec82b47ac7b5e89a68fe0609f15bb893a0448964f64c1b1305391ce"
     },
     {
       "path": "tests/rolling-background.test.mjs",
-      "sha256": "842afc3314ae0f26d54dc6ce8b5d3ca0380e74b19632e1493c4e28a893dbb369"
+      "sha256": "b18eec19d638555e3b1d06e9efdea725186b17cfa94772b6fca93567cdc34532"
     },
     {
       "path": "tests/settings-ui.smoke.mjs",

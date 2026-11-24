@@ -62,11 +62,48 @@ function harness(connection={}, {sparseOverlay=false,nativeSources=false,bookRef
         return [{result:{book_ref,positions,frames:positions.filter(p=>p===input.position||!input.known_positions?.includes(p)).map(p=>{const value=frame(p);if(!input.include_native)delete value.native_source;return value;}),native:{ready:true,...(nativeSources?{native_pages:true}:{})}}}];}
       return [{result:{frame:frame(current),book_ref}}];
     }}};
-  const factory=new Function('chrome','fetch','createImageBitmap','btoa','setTimeout','rgbDifference','sample','ReadAheadQueue','ChapterReadAheadQueue','crypto',source+'\nreturn {startAhead,ahead,retargetAhead,restoreAhead,stopAhead,releaseGpu,running,currentStableFrame};');
+  const factory=new Function('chrome','fetch','createImageBitmap','btoa','setTimeout','rgbDifference','sample','ReadAheadQueue','ChapterReadAheadQueue','crypto',source+'\nreturn {startAhead,ahead,retargetAhead,restoreAhead,stopAhead,releaseGpu,running,currentStableFrame,handleAheadPage};');
   const api=factory(chrome,fetch,async blob=>({tag:blob.tag,width:2560,height:1239,close(){}}),value=>Buffer.from(value,'binary').toString('base64'),setTimeout,rgbDifference,(bitmap,w=160,h=96)=>pixels(bitmap.tag,w,h),ReadAheadQueue,ChapterReadAheadQueue,{randomUUID:()=> 'run'});
   return {api,calls,messages,saved,frame,set current(value){current=value;},get state(){return api.ahead.get(7);},blockJob(){let release;const promise=new Promise(resolve=>{release=resolve;});blocked={promise};return release;}};
 }
 const options={book_ref,prefetch_count:2,mode:'standard',ocr_model:'nar',translator:'gemini',model:'gemini-test',catalogue_id:'catalogue-a',catalogue_epoch:'epoch-a'};
+
+test('page probes during old-queue shutdown keep watching and then display the replacement queue',async()=>{
+  const h=harness({}, {nativeSources:true});await h.api.startAhead(tab,options);
+  const old=h.state.queue,stop=old.stop.bind(old);let enter,release;
+  const entered=new Promise(r=>enter=r),gate=new Promise(r=>release=r);
+  old.stop=async()=>{old.canceled=true;enter();await gate;await stop();};
+  h.current=41;const message={page_id:'41',frame_hash:'hash-41',sample:h.frame(41).sample};
+  await h.api.retargetAhead(tab,h.state,message);h.state.captureCandidate.at=0;
+  const retarget=h.api.retargetAhead(tab,h.state,message);await entered;
+  let waiting;
+  try{
+    waiting=await new Promise(r=>h.api.handleAheadPage(h.state,tab,message,r));
+    assert.ok(!waiting.stopped,'A temporary queue shutdown must not stop the reader timer');
+    assert.ok(!waiting.image,'The old geometry cannot repaint while rebasing');
+  }finally{release();await retarget;await h.state.queue.start();}
+  const displayed=await new Promise(r=>h.api.handleAheadPage(h.state,tab,message,r));
+  assert.ok(displayed.image);assert.ok(!displayed.stopped);
+});
+
+for(const rejects of [false,true])test(`late old-queue responses cannot stop or repaint a newer queue (rejects=${rejects})`,async()=>{
+  const h=harness();await h.api.startAhead(tab,options);let complete;
+  h.state.queue.view=()=>new Promise((resolve,reject)=>{complete=rejects?reject:resolve;});
+  const message={page_id:'1',sample:h.frame(1).sample};
+  const pending=new Promise(r=>h.api.handleAheadPage(h.state,tab,message,r));
+  h.state.queue={view:async()=>({text:'new queue',job_id:'new',image:'new overlay'})};
+  complete(rejects?Error('old session canceled'):{stopped:true,text:'自動翻譯已停止。',image:'stale overlay'});
+  const stale=await pending;assert.ok(!stale.stopped);assert.ok(!stale.image);
+  const fresh=await new Promise(r=>h.api.handleAheadPage(h.state,tab,message,r));
+  assert.equal(fresh.image,'new overlay');
+});
+
+test('an explicit stop remains terminal and cannot restart translation',async()=>{
+  const h=harness();await h.api.startAhead(tab,options);const state=h.state;
+  await h.api.stopAhead(7);const count=h.calls.length;
+  const result=await new Promise(r=>h.api.handleAheadPage(state,tab,{page_id:'1',sample:h.frame(1).sample},r));
+  assert.equal(result.stopped,true);assert.ok(!h.api.ahead.has(7));assert.equal(h.calls.length,count);
+});
 
 test('background preserves legacy local-full metadata and automatically continues five-page native prefetch',async()=>{
   const h=harness({}, {nativeSources:true,capacityFailures:1});
