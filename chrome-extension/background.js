@@ -1,6 +1,7 @@
 import {cropGeometry,meanDifference} from "./capture-utils.js";
 import {BookWalkerNetwork} from "./bookwalker-network.js";
 import {ReadAheadQueue} from "./read-ahead.js";
+import {ChapterReadAheadQueue} from "./chapter-ahead.js";
 import {rgbDifference,sample} from "./frame-utils.js";
 import "./gemini-status.js";
 import "./gemini-connection.js";
@@ -68,7 +69,7 @@ async function toDataUrl(blob){
   for(let start=0;start<bytes.length;start+=32768)binary+=String.fromCharCode(...bytes.subarray(start,start+32768));
   return "data:image/png;base64,"+btoa(binary);
 }
-async function stopAhead(tabId){const state=ahead.get(tabId);if(state){state.canceled=true;ahead.delete(tabId);if(state.queue)await state.queue.stop();else if(state.restoring){await Promise.allSettled(state.restoring.frames.filter(f=>f.job&&["queued","running"].includes(f.job.state)).map(f=>api(`/api/jobs/${f.job.id}/cancel`,{})));if(state.restoring.session)await api(`/api/prefetch/${state.restoring.session}/cancel`,{}).catch(()=>{});}}await chrome.storage.session.remove?.("comicAhead-"+tabId);await notify(tabId,{type:"comic:reader:clear"});}
+async function stopAhead(tabId){const state=ahead.get(tabId);if(state){state.canceled=true;ahead.delete(tabId);if(state.queue)await state.queue.stop();else if(state.restoring){await Promise.allSettled(state.restoring.frames.filter(f=>f.job&&["queued","running"].includes(f.job.state)).map(f=>api(`/api/jobs/${f.job.id}/cancel`,{})));if(state.restoring.session)await api(`/api/prefetch/${state.restoring.session}/cancel`,{}).catch(()=>{});}if(state.payload?.chapter_id)await api(`/api/chapters/${state.payload.chapter_id}/cancel`,{}).catch(()=>{});}await chrome.storage.session.remove?.("comicAhead-"+tabId);await notify(tabId,{type:"comic:reader:clear"});}
 function releaseGpu(){
   if(releaseTask)return releaseTask;
   controlEpoch++;
@@ -89,7 +90,7 @@ function persistAhead(state){
   if(state.canceled||!state.payload)return;
   // Metadata only: PNGs and credentials are excluded. Completed images remain
   // in the loopback service RAM and can be reacquired after an MV3 suspension.
-  return chrome.storage.session.set({["comicAhead-"+state.tabId]:{version:2,id:state.id,options:state.options,payload:state.payload,notice:state.notice||"",updated:Date.now(),queue:state.queue?.snapshot()||null}}).catch(()=>{});
+  return chrome.storage.session.set({["comicAhead-"+state.tabId]:{version:2,id:state.id,options:state.options,payload:state.payload,reflow:!!state.reflow,notice:state.notice||"",updated:Date.now(),queue:state.queue?.snapshot()||null}}).catch(()=>{});
 }
 function reportAhead(state){
   persistAhead(state);
@@ -106,13 +107,20 @@ async function restoreAhead(tab){
     const key="comicAhead-"+tab.id,saved=(await chrome.storage.session.get?.(key))?.[key];
     if(epoch!==controlEpoch)return null;
     if(saved?.version!==2||Date.now()-saved.updated>12*3600000||!globalThis.ComicReaders.matches(tab.url,saved.options.book_ref))return null;
-    const state={id:saved.id,tabId:tab.id,adapter:globalThis.ComicReaders.match(tab.url).id,queue:null,canceled:false,options:saved.options,payload:saved.payload,notice:saved.notice,restoring:saved.queue};
+    const state={id:saved.id,tabId:tab.id,adapter:globalThis.ComicReaders.match(tab.url).id,queue:null,canceled:false,options:saved.options,payload:saved.payload,reflow:saved.reflow,notice:saved.notice,restoring:saved.queue};
+    if(saved.options.translation_scope==='chapter'&&!saved.queue){state.notice='整話準備已中斷，請停止後重新開始整話翻譯。';state.rebasing=true;}
     ahead.set(tab.id,state);
     if(saved.queue){
+      let chapterFrames;
+      if(saved.queue.chapter){
+        try{chapterFrames=new Map((await api(`/api/chapters/${state.payload.chapter_id}/frames`)).frames.map(f=>[f.position,f]));}
+        catch{state.rebasing=true;state.notice='整話原圖暫存已清除，請停止後重新開始整話翻譯。';state.restoring=null;return state;}
+      }
       const frames=[];let missingUnread=false;
       for(const entry of saved.queue.frames){
         if(state.canceled)return null;
-        const frame={...entry};
+        const frame={...chapterFrames?.get(entry.position),...entry};
+        if(frame.sample_b64){frame.sample=Array.from(atob(frame.sample_b64),c=>c.charCodeAt(0));delete frame.sample_b64;}
         if(frame.job){try{
           frame.job=await api(`/api/jobs/${frame.job.id}`);
           if(frame.job.state==="done"){const response=await fetch(SERVER+(frame.job.overlay_url||frame.job.image_url));if(!response.ok)throw new Error();frame.translated=await toDataUrl(await response.blob());}
@@ -125,7 +133,7 @@ async function restoreAhead(tab){
         const prepared={frames:frames.map(f=>({...f})),positions:saved.queue.windowPositions};
         state.queue=aheadQueue(tab,state,prepared).restore(saved.queue,frames);
         state.queue.start();
-      }else if(saved.queue.session){await api(`/api/prefetch/${saved.queue.session}/cancel`,{}).catch(()=>{});}
+      }else if(saved.queue.session){await api(`/api/prefetch/${saved.queue.session}/cancel`,{}).catch(()=>{});if(state.payload.chapter_id){state.rebasing=true;state.notice='整話譯圖暫存已清除，請停止後重新開始整話翻譯。';}}
     }
     state.restoring=null;
     return state;
@@ -182,7 +190,8 @@ async function currentStableFrame(tab,ticket,select){
   return {...prepared.frames[0],rect:current.frame.rect};
 }
 function aheadQueue(tab,state,prepared,history=[]){
-  const queue=new ReadAheadQueue({id:state.id,book_ref:state.options.book_ref,options:state.payload,frames:prepared.frames,history,lookAhead:state.options.prefetch_count,endLabel:globalThis.ComicReaders.get(state.adapter)?.endLabel,api,
+  const Queue=state.options.translation_scope==='chapter'&&!state.reflow?ChapterReadAheadQueue:ReadAheadQueue;
+  const queue=new Queue({id:state.id,book_ref:state.options.book_ref,options:state.payload,frames:prepared.frames,history,lookAhead:state.options.prefetch_count,endLabel:globalThis.ComicReaders.get(state.adapter)?.endLabel,api,
     refill:async(position,known)=>{
       if(state.canceled||state.rebasing||state.queue!==queue)return null;
       const ticket=await currentAheadFrame(tab.id);
@@ -210,6 +219,7 @@ async function retargetAhead(tab,state,message){
     const prepared=await nativeFrames(tab.id,ticket.book_ref,ticket.frame,state.options.prefetch_count,state,history.map(f=>f.position));
     if(state.canceled)return;
     await state.queue?.stop();if(state.canceled)return;
+    if(state.payload.chapter_id)state.reflow=true;
     state.queue=aheadQueue(tab,state,prepared,history);state.notice="";state.captureCandidate=null;
     state.queue.start();await reportAhead(state);
   }catch(error){
@@ -241,13 +251,51 @@ async function startAhead(tab,options){
     Object.assign(state.payload,globalThis.ComicGeminiConnection?.payload(settings)||{});
     await notify(tab.id,{type:"comic:reader:watch",run_id:state.id});
     state.rebasing=true;
-    const prepared=await nativeFrames(tab.id,ticket.book_ref,ticket.frame,options.prefetch_count,state);
-    if(prepared.native?.native_pages&&!settings.native_resolution?.platforms?.includes(descriptor.id))throw new Error("請重新啟動新版服務以啟用原始解析度補圖與排字。");
+    const prepared=options.translation_scope==='chapter'?await prepareChapter(tab,state,ticket,settings):await nativeFrames(tab.id,ticket.book_ref,ticket.frame,options.prefetch_count,state);
+    if(prepared?.native?.native_pages&&!settings.native_resolution?.platforms?.includes(descriptor.id))throw new Error("請重新啟動新版服務以啟用原始解析度補圖與排字。");
     if(state.canceled)return;
     state.queue=aheadQueue(tab,state,prepared);state.rebasing=false;
     await state.queue.start();
-  }catch(error){if(!state.canceled){const text=/尚未接上閱讀器/.test(error.message)?"請正常翻一個畫面，接上閱讀器後會自動開始。":error.message||"預翻譯失敗。";if(state.payload){state.notice=text;state.rebaseRetryAt=Date.now()+2500;}else state.error=text;state.calibration=error.calibration||state.calibration;const probePath=globalThis.ComicReaders.get(state.adapter)?.probePath;if(error.comparison&&probePath)await api(probePath,error.comparison).catch(()=>{});if(!state.readerReady)await startupError(tab.id,text,()=>!state.canceled&&ahead.get(tab.id)===state);else await notify(tab.id,{type:"comic:reader:status",run_id:state.id,text});await reportAhead(state);}}
+  }catch(error){if(!state.canceled){const text=/尚未接上閱讀器/.test(error.message)?"請正常翻一個畫面，接上閱讀器後會自動開始。":error.message||"預翻譯失敗。";if(state.payload){state.notice=text;state.rebaseRetryAt=Date.now()+2500;}else state.error=text;if(options.translation_scope==='chapter')state.chapterFailed=true;state.calibration=error.calibration||state.calibration;const probePath=globalThis.ComicReaders.get(state.adapter)?.probePath;if(error.comparison&&probePath)await api(probePath,error.comparison).catch(()=>{});if(!state.readerReady)await startupError(tab.id,text,()=>!state.canceled&&ahead.get(tab.id)===state);else await notify(tab.id,{type:"comic:reader:status",run_id:state.id,text});await reportAhead(state);}}
   finally{state.rebasing=false;}
+}
+async function prepareChapter(tab,state,ticket,settings){
+  if(state.options.translator!=='gemini'||!settings.chapter_platforms?.includes(state.adapter))throw Error('整話共同理解目前支援 Gemini 搭配カドコミ、Pixiv Comic 或一迅プラス的目前章節。');
+  const descriptor=globalThis.ComicReaders.get(state.adapter),frame=ticket.frame;
+  await nativeFrames(tab.id,ticket.book_ref,frame,0,state); // Calibrate against the visible reader first.
+  const invoke=async input=>{
+    const output=await chrome.scripting.executeScript({target:{tabId:tab.id},world:'MAIN',args:[{...input,native_global:descriptor.nativeGlobal}],func:async input=>{try{const a=globalThis[input.native_global];return input.chapter?await a.chapter(input):await a.prepare(input);}catch(e){return {error:e.message};}}});
+    const result=output[0]?.result;if(!result||result.error)throw Error(result?.error||'無法取得本話原圖');return result;
+  };
+  const info=await invoke({chapter:true,layout:frame.layout});
+  if(info.book_ref!==ticket.book_ref||!Number.isInteger(info.total)||info.total<1||info.total>(settings.chapter_max_frames||200))throw Error('本話頁數超出整話模式容量，請使用逐頁翻譯。');
+  const created=await api('/api/chapters',{...state.payload,book_ref:ticket.book_ref,positions:Array.from({length:info.total},(_,i)=>i+1)});
+  state.payload.chapter_id=created.id;
+  const frames=[];
+  for(let position=1;position<=info.total;position++){
+    if(state.canceled){await api(`/api/chapters/${created.id}/cancel`,{});return null;}
+    state.notice=`正在預讀整話原圖與辨識文字（${position}/${info.total}）`;await reportAhead(state);
+    const output=await invoke({book_ref:ticket.book_ref,position,count:0,width:frame.width,height:frame.height,background:frame.background,layout:frame.layout,include_native:true});
+    const item=output.frames?.[0];
+    if(output.book_ref!==ticket.book_ref||item?.position!==position||!item.native_source)throw Error('本話原圖與章節頁序未能對應');
+    const bitmap=await createImageBitmap(await (await fetch(item.image)).blob());
+    try{item.sample=Array.from(sample(bitmap,96,64));}finally{bitmap.close();}
+    let progress=await api(`/api/chapters/${created.id}/frames`,item);
+    while(!state.canceled&&progress.uploaded_frames<position&&!['error','canceled','interrupted'].includes(progress.state)){
+      await new Promise(r=>setTimeout(r,650));progress=await api(`/api/chapters/${created.id}`);
+    }
+    if(['error','canceled','interrupted'].includes(progress.state))throw Error(progress.message);
+    const {image,native_source,...metadata}=item;
+    frames.push({...metadata,image:`chapter:${created.id}:${position}`});
+  }
+  let status=await api(`/api/chapters/${created.id}/understand`,{});
+  while(!state.canceled&&!['ready','done','error','canceled','interrupted'].includes(status.state)){
+    state.notice=status.message;await reportAhead(state);
+    await new Promise(r=>setTimeout(r,650));status=await api(`/api/chapters/${created.id}`);
+  }
+  if(state.canceled)return null;
+  if(!['ready','done'].includes(status.state))throw Error(status.message);
+  state.notice='';return {frames,positions:frames.map(f=>f.position),native:state.native};
 }
 async function run(tab,options){
   const epoch=controlEpoch;
@@ -317,7 +365,7 @@ async function verifyPage(tab,message){
 function handleAheadPage(state,tab,message,sendResponse){
   if(state.error){sendResponse({stopped:true,text:state.error});return;}
   if(!globalThis.ComicReaders.matches(tab.url,state.options.book_ref)){stopAhead(tab.id);sendResponse({stopped:true,text:"書籍或章節已變更，自動翻譯已停止。"});return;}
-  if(!state.queue){if(state.payload)retargetAhead(tab,state,message);sendResponse({text:state.notice||"正在準備自動翻譯…"});return;}
+  if(!state.queue){if(state.payload&&!state.chapterFailed)retargetAhead(tab,state,message);sendResponse({text:state.notice||"正在準備自動翻譯…"});return;}
   state.queue.view(message).then(result=>{if(result.needs_capture)retargetAhead(tab,state,message);sendResponse(result);}).catch(()=>sendResponse({stopped:true,text:"自動翻譯已失效，請重新開始。"}));
 }
 chrome.tabs.onRemoved?.addListener(tabId=>{stopAhead(tabId).catch(()=>{});});
@@ -375,7 +423,7 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse)=>{
       if(epoch!==controlEpoch){sendResponse({error:"翻譯已因釋放 GPU 而停止。"});return;}
       await api("/api/gpu/resume",{gpu_epoch:gpu.gpu_epoch||0});
       if(epoch!==controlEpoch){sendResponse({error:"翻譯已因釋放 GPU 而停止。"});return;}
-      if(message.prefetch_count>0&&!message.select){
+      if((message.prefetch_count>0||message.translation_scope==='chapter')&&!message.select){
         if(!globalThis.ComicReaders.match(tab.url)||!globalThis.ComicReaders.matches(tab.url,message.book_ref)){sendResponse({error:"請在支援的漫畫閱讀頁啟用預翻譯。"});return;}
         sendResponse({started:true});startAhead(tab,message);return;
       }

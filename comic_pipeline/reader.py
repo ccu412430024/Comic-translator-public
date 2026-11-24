@@ -117,6 +117,34 @@ class ReaderProcessor:
                 cancel_event=settings.get("_cancel_event"),on_retry=settings.get("_retry_progress"),on_status=settings.get("_gemini_progress")))
         return GoogleWebTranslator()
 
+    def analyze_native(self,native,mode,ocr_model,progress):
+        """The same canonical analysis space used by native page rendering."""
+        from .native_resolution import analysis_image
+        image=analysis_image(native);pixels=np.asarray(image)
+        with self.local_lock:
+            blocks,timings,metrics=self.recognize_page(image,mode,ocr_model,progress)
+        preview=image.copy();preview.thumbnail((768,768))
+        return dict(blocks=blocks,image_size=list(image.size),
+            pixel_key=hashlib.sha256(pixels.tobytes()+str(image.size).encode()).hexdigest(),timings=timings,**metrics),png_bytes(preview)
+
+    def recognize_page(self,image,mode,ocr_model,progress):
+        pixels=np.asarray(image);self.engine.detection_mode=mode;self.engine.ocr_model=ocr_model
+        progress('detect','正在尋找文字',10);phase=time.perf_counter()
+        found=self.engine.detect(pixels);blocks=serialize_blocks(found,image.width,image.height)
+        if mode=='tiled':
+            from .detection import preserve_baseline_ids
+            base=serialize_blocks([b for b in found if getattr(b,'detection_source',None)!='tile'],image.width,image.height)
+            preserve_baseline_ids(blocks,base)
+        timings=dict(detection=round(time.perf_counter()-phase,4));phase=time.perf_counter()
+        progress('ocr','正在辨識文字：'+OCR_MODELS[ocr_model],30)
+        texts=self.engine.recognize(pixels,blocks) if blocks else []
+        if len(texts)!=len(blocks):raise RuntimeError('OCR returned an unexpected number of crops')
+        timings['ocr']=round(time.perf_counter()-phase,4)
+        for block,text in zip(blocks,texts):
+            block.update(source_text=text,translation='',preserve_original=False)
+            if punctuation_only(text):block.update(translation=text,preserve_original=True)
+        return blocks,timings,dict(detection=deepcopy(getattr(self.engine,'last_detection',None) or {}),ocr=deepcopy(getattr(self.engine,'last_ocr',None) or {}))
+
     def process(self, image, mode, provider, settings, progress):
         started = time.perf_counter()
         native = settings.get("_native_image")
@@ -174,6 +202,8 @@ class ReaderProcessor:
             frame_policy = settings.get("_reader_frame_policy")
             if frame_policy:
                 memory_mode += ":frame=" + frame_policy
+            chapter_signature=settings.get('_chapter_signature','')
+            if chapter_signature:memory_mode+=':chapter='+chapter_signature
             memory_tokens = memory_token_limit(settings.get("memory_tokens", MEMORY_TOKEN_BUDGET))
             if settings.get("work_id") and memory_tokens != MEMORY_TOKEN_BUDGET:
                 memory_mode += ":memory="+str(memory_tokens)
@@ -198,11 +228,14 @@ class ReaderProcessor:
                 from .work_memory import packed
                 translation_key += (packed(identity),)
             if chronology:translation_key+=(chronology,)
+            if chapter_signature:translation_key+=(chapter_signature,)
             if settings.get("catalogue_id"):
                 translation_key += (settings["catalogue_id"], settings["catalogue_epoch"])
             selection = context = None
             segment = ""
             memory_delta = {}
+            prepared=settings.get('_chapter_prepared')
+            if prepared and prepared.get('pixel_key')!=pixel_key:prepared=None
             force = settings.get("force_translation", False)
             memory = settings.get("_memory_store", self.memory)
             if settings.get("_prefetch_id"):
@@ -222,6 +255,10 @@ class ReaderProcessor:
                 for candidate in list(self.translations):
                     if candidate == translation_key or selection and candidate[:-1] == translation_key[:-1]:
                         self.translations.pop(candidate, None)
+            chapter_cached=settings.get('_chapter_cached') if prepared and not force else None
+            if chapter_cached and chapter_cached.get('blocks'):
+                remember(self.translations,translation_key,deepcopy(chapter_cached['blocks']),limit=4)
+                memory_delta=deepcopy(chapter_cached.get('delta',{}))
             translation_cached = translation_key in self.translations
             tokens = 0
             acceleration=dict(cache_state="local_cache" if translation_cached else "not_used",cached_tokens=None,
@@ -233,31 +270,18 @@ class ReaderProcessor:
                     branch=settings.get("_prefetch")
                     context = branch.context_for(selection,segment,pixel_key,blocks,identity,settings["_prefetch_page"]) if branch else memory.context(selection, segment, pixel_key, blocks, identity,token_limit=memory_tokens,cache_fixed=split_cache)
             else:
-                self.engine.detection_mode = mode
-                self.engine.ocr_model = ocr_model
-                progress("detect", "正在尋找文字", 10)
-                phase = time.perf_counter()
-                found = self.engine.detect(pixels)
-                blocks = serialize_blocks(found, image.width, image.height)
-                if mode == "tiled":
-                    from .detection import preserve_baseline_ids
-                    base = serialize_blocks([b for b in found if getattr(b, "detection_source", None) != "tile"], image.width, image.height)
-                    preserve_baseline_ids(blocks, base)
-                timings["detection"] = round(time.perf_counter()-phase, 4)
-                progress("ocr", "正在辨識文字："+OCR_MODELS[ocr_model], 30)
-                phase = time.perf_counter()
-                texts = self.engine.recognize(pixels, blocks) if blocks else []
-                timings["ocr"] = round(time.perf_counter()-phase, 4)
-                if len(texts) != len(blocks):
-                    raise RuntimeError("OCR returned an unexpected number of crops")
-                for block, text in zip(blocks, texts):
-                    block.update(source_text=text, translation="", preserve_original=False)
-                    if punctuation_only(text):
-                        block.update(translation=text, preserve_original=True)
+                if prepared:
+                    blocks=deepcopy(prepared['blocks'])
+                    progress('ocr','重用整話已完成的文字辨識',30)
+                else:
+                    blocks,local_timings,_=self.recognize_page(image,mode,ocr_model,progress)
+                    timings.update(local_timings)
                 active = [b for b in blocks if b["source_text"].strip() and not b["preserve_original"]]
                 progress("translate", "正在翻譯成繁體中文", 50)
                 phase = time.perf_counter()
                 translator = self.translator_factory(provider, settings)
+                if settings.get('_chapter_context'):
+                    translator.set_chapter_context(settings['_chapter_context'])
                 if selection:
                     progress("context", "正在整理本頁的作品資料與閱讀記憶", 45)
                     branch=settings.get("_prefetch")
@@ -481,6 +505,8 @@ class ReaderService:
         self._gpu_status = dict(state="ready", message="GPU 模型依需要載入。", unloaded_models=[])
         from .recent_story import RecentStoryUpdates
         self.story_updates = RecentStoryUpdates(self, story_client_factory or (lambda settings: gemini_client(settings)))
+        from .chapter_tasks import ChapterTasks
+        self.chapters=ChapterTasks(self)
 
     def settings(self):
         from .model_backend import gpu_residency, measured_device
@@ -495,6 +521,7 @@ class ReaderService:
                         default_translator="gemini", credentials_saved_to_disk=False,
                         renderer="selectable-processing-v14-vertical-symbols", transparent_overlays=True,
                         native_resolution=dict(policy=NATIVE_POLICY, platforms=["bookwalker", "pixiv", "ichicomi", "kadocomi"], analysis_long_side=ANALYSIS_LONG_SIDE),
+                        chapter_translation=True,chapter_platforms=['pixiv','ichicomi','kadocomi'],chapter_max_frames=200,
                         inference_policy={name:measured_device(name) for name in ("rtdetr","paddle","ctd","aot")}, gpu_residency=gpu_residency(),
                         gpu_release=True, gpu_epoch=self.gpu_epoch, gpu_state=self.gpu_status(),
                         work_memory=True, bookwalker_prefetch=True, bookwalker_prefetch_version=2,reader_prefetch=True,reader_platforms=["bookwalker","pixiv","ichicomi","kadocomi"],reader_adapter_version=1,prefetch_parallelism_max=MAX_PREFETCH,prefetch_count_max=MAX_PREFETCH,
@@ -535,6 +562,7 @@ class ReaderService:
                 return self.gpu_status()
             self.gpu_epoch += 1
             self._gpu_status = dict(state="releasing", message="已停止全部翻譯，等待目前步驟結束後釋放 GPU…", unloaded_models=[])
+            for identifier in list(self.chapters.tasks):self.chapters.cancel(identifier)
             for job in self.jobs.values():
                 if job.state in {"queued", "running"}:
                     job.stop()
@@ -584,6 +612,8 @@ class ReaderService:
 
     def _discard_work_runtime(self, identifier):
         # Called under the service lock after the SQL transaction succeeds.
+        for task in list(self.chapters.tasks.values()):
+            if identifier in {task['options'].get('work_id'),task['options'].get('catalogue_id')}:self.chapters.cancel(task['id'])
         for session in list(self.prefetches.values()):
             if identifier in {session.options.get("work_id"), session.options.get("catalogue_id")}:
                 self.cancel_prefetch(session.id)
@@ -754,6 +784,9 @@ class ReaderService:
             frozen=dict(payload)
             if payload.get("translator","gemini")=="gemini":
                 frozen.update({k:v for k,v in self._connection_snapshot(payload).items() if not k.startswith("_")})
+            if frozen.get('chapter_id'):
+                run=self.chapters.store.load(frozen['chapter_id'])
+                if run['book_ref']!=frozen.get('book_ref') or not run['context'].get('sources'):raise ValueError('整話共同參考尚未備妥')
             session = PrefetchSession.create(self.memory, frozen)
             self.prefetches[session.id] = session
             # Discard inactive metadata only after every worker using it ended.
@@ -777,8 +810,11 @@ class ReaderService:
                 if job:return job.public()
                 raise ValueError("預翻譯已清除，請重新開始")
             pending = len(session.entries)-session.activated-1
-            if pending>=MAX_PREFETCH or session.entries and (not 0 < int(page)-int(session.entries[-1]["page_id"]) <= 2):
+            limit=200 if session.options.get('chapter_id') else MAX_PREFETCH
+            if pending>=limit or session.entries and (not 0 < int(page)-int(session.entries[-1]["page_id"]) <= 2):
                 raise ValueError("請依頁序提交預翻譯，最多保留五個未閱讀畫面")
+            if session.options.get('chapter_id') and str(payload.get('image','')).startswith('chapter:'):
+                payload=dict(payload,**self.chapters.source(session.options['chapter_id'],int(page)))
             identity=validate_identity(payload.get("page_identity"))
             if identity and identity["book_ref"]!=session.book_ref:
                 raise ValueError("預翻譯原始頁面不屬於這本書")
@@ -798,6 +834,8 @@ class ReaderService:
             if not job or job.state != "done":
                 raise ValueError("預翻譯圖片已清除，請重新開始")
             session.activate(self.memory,payload.get("page_id"))
+            if session.options.get('chapter_id') and entry:
+                self.chapters.store.mark_read(session.options['chapter_id'],job.metrics.get('chapter',{}).get('source_pages',[]))
             return job.public()
 
     def cancel_prefetch(self, identifier):
@@ -868,9 +906,14 @@ class ReaderService:
         image = decode_image(payload.get("image"))
         from .native_resolution import decode_native
         settings.update(decode_native(payload.get("native_source"),identity,decode_image))
+        chapter=payload.get('chapter_id','')
+        if not isinstance(chapter,str) or len(chapter)>64:raise ValueError('整話參考識別格式無效')
+        if chapter:
+            if provider!='gemini':raise ValueError('整話共同理解需要 Gemini')
+            settings.update(chapter_id=chapter,**self.chapters.resolve(chapter,mode,settings))
         signature = hashlib.sha256(image.tobytes()+str((image.size, mode, ocr_model, provider, storage_model(settings), cleaning, layout,
                                    work_id, segment_id, catalogue, settings.get("memory_signature"),settings.get("force_token"),settings.get("_prefetch_id"),identity,settings["gemini_cache"],settings["gemini_tier"],settings["memory_tokens"] if work_id else None)).encode()+
-                                   hashlib.sha256(settings["key"].encode()).digest()+settings.get("_native_digest","").encode()).hexdigest()
+                                   hashlib.sha256(settings["key"].encode()).digest()+settings.get("_native_digest","").encode()+settings.get('_chapter_signature','').encode()).hexdigest()
         group = hashlib.sha256(image.tobytes()+str((mode,ocr_model,provider,storage_model(settings),work_id,segment_id,settings.get("memory_signature"),identity)).encode()).hexdigest()
         with self.lock:
             self._check_gpu_request(payload)
@@ -939,6 +982,9 @@ class ReaderService:
         try:
             progress("detect", "正在準備翻譯", 1)
             result = self.processor.process(image, mode, provider, settings, progress)
+            if job.cancel_event.is_set():raise Canceled()
+            if settings.get('chapter_id'):
+                result['metrics']['chapter']=dict(id=settings['chapter_id'],policy='joint-chapter-v1',source_pages=[p['index'] for p in settings['page_identity']['pages']])
             if job.cancel_event.is_set():
                 raise Canceled()
             from .reader_overlay import make_overlay
@@ -950,6 +996,7 @@ class ReaderService:
             with self.lock:
                 if job.canceled:
                     raise Canceled()
+                if settings.get('chapter_id'):self.chapters.record(settings['chapter_id'],job,result,settings)
                 commit = result.get("_memory_commit")
                 if speculative:
                     try:committed=speculative.complete(settings["_prefetch_page"],commit)
@@ -974,7 +1021,9 @@ class ReaderService:
                             self.cache.pop(signature_key, None)
                 self.cache[signature] = job.id
                 while len(self.cache) > self.cache_size:
-                    _, identifier = self.cache.popitem(last=False)
+                    removable=next((key for key,ident in self.cache.items() if not self.chapters.pinned((self.jobs.get(ident).metrics.get('chapter',{}).get('id','') if self.jobs.get(ident) else ''))),None)
+                    if removable is None:break
+                    identifier=self.cache.pop(removable)
                     self.jobs.pop(identifier, None)
             # Never take local_lock while holding the service lock: inference
             # progress reports acquire those locks in the opposite direction.
@@ -1006,6 +1055,7 @@ class ReaderService:
                 job.failure=dict(code=code,stage=job.stage,**location)
                 if isinstance(exc,GeminiError):job.failure.update(http_status=exc.status_code,quota=exc.quota)
                 job.state, job.error, job.message = "error", safe, "翻譯失敗"
+                if settings.get('chapter_id'):self.chapters.store.update(settings['chapter_id'],'error',safe)
         finally:
             settings.clear()
             with self.idle:
@@ -1042,6 +1092,7 @@ class ReaderService:
         with self.lock:
             for job in self.jobs.values():
                 job.stop()
+        self.chapters.close()
         self.story_updates.close()
         self.pool.shutdown(wait=True, cancel_futures=True)
         self.prefetch_pool.shutdown(wait=True, cancel_futures=True)

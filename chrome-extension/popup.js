@@ -26,9 +26,15 @@ function update(){
   const ready=available&&contextReady&&!releasingGpu&&!changingConnection&&(!gemini||hasKey&&modelPicker.valid()&&!workPicker.value().loading);
   $("release-gpu").disabled=!available||!canReleaseGpu||releasingGpu;
   $("prefetch-field").hidden=!ComicReaders.match(activeTab?.url||"");
-  const automatic=!$("prefetch-field").hidden&&Number($("prefetch-count").value)>0;
-  $("capture").textContent=automatic?"開始自動翻譯":"翻譯目前畫面";
-  $("reading-note").textContent=automatic?"翻頁後自動補足後續譯圖；可在閱讀頁按「停止自動翻譯」。":"翻頁、捲動後，請重新按一次翻譯。";
+  const chapterSupported=gemini&&connectionSettings.chapter_platforms?.includes(ComicReaders.match(activeTab?.url||'')?.id);
+  $('translation-scope').options[1].disabled=!chapterSupported;
+  if(!chapterSupported)$('translation-scope').value='page';
+  const chapter=$('translation-scope').value==='chapter';
+  $('chapter-note').hidden=!chapter;
+  $('prefetch-count').disabled=chapter;
+  const automatic=!$("prefetch-field").hidden&&(chapter||Number($("prefetch-count").value)>0);
+  $("capture").textContent=chapter?'開始整話翻譯':automatic?"開始自動翻譯":"翻譯目前畫面";
+  $("reading-note").textContent=chapter?'先理解整話再翻譯；首批譯文需要較久，可在閱讀頁停止。':automatic?"翻頁後自動補足後續譯圖；可在閱讀頁按「停止自動翻譯」。":"翻頁、捲動後，請重新按一次翻譯。";
   $("gemini-model-controls").hidden=!gemini;
   workPicker.setEnabled(gemini);
   $("check-gemini").disabled=!available||!hasKey||!modelPicker.valid()||checkingGemini;
@@ -47,16 +53,17 @@ $("gemini-backend").addEventListener("change",async()=>{
   }catch(error){failure=error.message;}
   finally{changingConnection=false;$("gemini-backend").disabled=false;$("gemini-backend").value=connectionSettings.gemini_backend||"developer";update();if(failure)$("status").textContent=failure;}
 });
-async function save(){const preferences={mode:$("mode").value,ocr_model:$("ocr-model").value,translator:$("translator").value,cleaning:$("cleaning").value,layout:$("layout").value,prefetch_count:Number($("prefetch-count").value),prefetch_parallelism:Number($("prefetch-parallelism").value),gemini_cache:$("gemini-cache").value,gemini_tier:$("gemini-tier").value,memory_tokens:Number($("memory-tokens").value)};if(modelPicker.valid())preferences.model=modelPicker.value();await chrome.storage.local.set(preferences);update();}
+async function save(){const preferences={mode:$("mode").value,ocr_model:$("ocr-model").value,translator:$("translator").value,cleaning:$("cleaning").value,layout:$("layout").value,translation_scope:$('translation-scope').value,prefetch_count:Number($("prefetch-count").value),prefetch_parallelism:Number($("prefetch-parallelism").value),gemini_cache:$("gemini-cache").value,gemini_tier:$("gemini-tier").value,memory_tokens:Number($("memory-tokens").value)};if(modelPicker.valid())preferences.model=modelPicker.value();await chrome.storage.local.set(preferences);update();}
 async function start(select){
   $("capture").disabled=$("select").disabled=true;
   try{
-    const prefetch_count=!select&&!$("prefetch-field").hidden?Number($("prefetch-count").value):0;
+    const translation_scope=!select?$('translation-scope').value:'page';
+    const prefetch_count=!select&&!$("prefetch-field").hidden?Math.max(translation_scope==='chapter'?1:0,Number($("prefetch-count").value)):0;
     if($("translator").value==="gemini"&&!modelPicker.valid())throw new Error("請輸入有效的 Gemini 模型 ID。");
     const memory=$("translator").value==="gemini"?workPicker.value():{};
     const selectedCatalogue=await registerBook(memory.work_id||"");
     const result=await chrome.runtime.sendMessage({type:"comic:start",select,mode:$("mode").value,ocr_model:$("ocr-model").value,translator:$("translator").value,model:$("translator").value==="gemini"?modelPicker.value():undefined,cleaning:$("cleaning").value,layout:$("layout").value,
-      work_id:memory.work_id||"",segment_id:memory.segment_id||"",force_translation:!!memory.force_translation,book_ref:bookContext.reader_ref||bookContext.ref,prefetch_count,prefetch_parallelism:Number($("prefetch-parallelism").value),
+      work_id:memory.work_id||"",segment_id:memory.segment_id||"",force_translation:!!memory.force_translation,book_ref:bookContext.reader_ref||bookContext.ref,translation_scope,prefetch_count,prefetch_parallelism:Number($("prefetch-parallelism").value),
       gemini_cache:$("gemini-cache").value,gemini_tier:$("gemini-tier").value,memory_tokens:Number($("memory-tokens").value),...selectedCatalogue});
     if(result?.error)throw new Error(result.error);
     if(result?.started)window.close();else throw new Error("無法啟動翻譯，請重新開啟擴充套件");
@@ -64,6 +71,7 @@ async function start(select){
 }
 $("mode").addEventListener("change",save);$("translator").addEventListener("change",save);
 $("prefetch-count").addEventListener("change",save);
+$('translation-scope').addEventListener('change',save);
 $("prefetch-parallelism").addEventListener("change",save);
 $("gemini-cache").addEventListener("change",save);$("gemini-tier").addEventListener("change",save);
 $("memory-tokens").addEventListener("change",save);
@@ -176,13 +184,14 @@ $("enable-reader-worker").addEventListener("click",async()=>{
   }catch(error){$("status").textContent=error.message;}
 });
 (async()=>{
-  const saved=await chrome.storage.local.get(["mode","ocr_model","translator","cleaning","layout","model","prefetch_count","prefetch_parallelism","gemini_cache","gemini_tier","memory_tokens"]);
+  const saved=await chrome.storage.local.get(["mode","ocr_model","translator","cleaning","layout","model","translation_scope","prefetch_count","prefetch_parallelism","gemini_cache","gemini_tier","memory_tokens"]);
   if([1,2,3,4,5].includes(saved.prefetch_parallelism))$("prefetch-parallelism").value=String(saved.prefetch_parallelism);
   $("gemini-cache").value=saved.gemini_cache==="explicit"?"explicit":"off";
   $("gemini-tier").value=saved.gemini_tier==="priority"?"priority":"standard";
   $("memory-tokens").value=[6000,12000,24000,48000].includes(saved.memory_tokens)?String(saved.memory_tokens):"12000";
   $("ocr-model").value=ocrModels.includes(saved.ocr_model)?saved.ocr_model:"base";
   if(Number.isInteger(saved.prefetch_count)&&saved.prefetch_count>=0&&saved.prefetch_count<=5)$("prefetch-count").value=String(saved.prefetch_count);
+  if(saved.translation_scope==='chapter')$('translation-scope').value='chapter';
   if(["standard","tiled","paddle"].includes(saved.mode))$("mode").value=saved.mode;
   if(["gemini","google-web"].includes(saved.translator))$("translator").value=saved.translator;
   if(cleaningModes.includes(saved.cleaning))$("cleaning").value=saved.cleaning;
@@ -226,6 +235,7 @@ $("enable-reader-worker").addEventListener("click",async()=>{
       else if(activeTab?.id){const saved=await chrome.storage.session.get("comicWorkTab-"+activeTab.id);binding=saved["comicWorkTab-"+activeTab.id]||{};}
     }catch{}
     if(settings.library_management)await registerBook(binding.work_id||"",true);
+    if(saved.translation_scope==='chapter'&&settings.chapter_platforms?.includes(ComicReaders.match(activeTab?.url||'')?.id))$('translation-scope').value='chapter';
     workPicker.suggest(bookContext);await workPicker.load(binding);contextReady=true;update();globalThis.ComicUiHelp?.refresh();
     const last=await chrome.storage.session.get("lastError");if(last.lastError){$("status").textContent=last.lastError;await chrome.storage.session.remove("lastError");}
     if(releasingGpu)releaseGpu(settings.gpu_state);

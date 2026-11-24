@@ -3,7 +3,7 @@
   "use strict";
   if(location.hostname!=="comic.pixiv.net"||!/^\/viewer\/stories\/[1-9]\d*\/?$/.test(location.pathname))return;
   const VERSION=5;
-  if(globalThis.ComicPixivNative?.status?.()?.version===VERSION)return;
+  if(globalThis.ComicPixivNative?.status?.()?.version===VERSION&&globalThis.ComicPixivNative.chapter)return;
   const images=new Map();let cached=null,pending=null,preparing=false,loaded=0,lastError="",observed=null;
   const reference=()=>location.hostname==="comic.pixiv.net"&&/^\/viewer\/stories\/[1-9]\d*\/?$/.test(location.pathname)?"pixiv:episode:"+location.pathname.match(/\/stories\/(\d+)/)[1]:"";
   async function episode(){
@@ -104,5 +104,6 @@
     }catch(error){lastError=error.name==="TimeoutError"?"Pixiv 載入逾時，稍後重試。":error.message;throw new Error(lastError);}
     finally{preparing=false;}
   }
-  globalThis.ComicPixivNative={prepare,status};
+  async function chapter(input){const value=await episode();return {book_ref:reference(),total:ComicPixivImage.groups(value.pages.length,input.layout.mode,value.two_page_layout==="left").length};}
+  globalThis.ComicPixivNative={prepare,status,chapter};
 })();

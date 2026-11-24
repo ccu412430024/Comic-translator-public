@@ -134,12 +134,12 @@ export class ReadAheadQueue{
     if(this.error&&!frame.translated)return {text:this.status()+this.error};
     if(!frame.translated)return {text:this.status()+(frame.job?.message||"等待前頁翻譯完成…")};
     if(!frame.foreground&&!frame.historical&&!frame.activated){
-      if(this.frames.some(prior=>prior.session===frame.session&&prior.position<frame.position&&!prior.translated)){
+      if(!this.options.chapter_id&&this.frames.some(prior=>prior.session===frame.session&&prior.position<frame.position&&!prior.translated)){
         return {text:this.status()+"本頁譯圖已就緒，等待前頁記憶處理完成。",job_id:frame.job.id,
           ...(shown===frame.job.id?{}:{image:frame.translated}),metrics:frame.job.metrics,surface_regions:frame.surface_regions};
       }
       frame.activating=frame.activating||this.api(`/api/prefetch/${frame.session}/activate`,{book_ref:this.book_ref,page_id}).then(()=>{
-        for(const prior of this.frames)if(prior.session===frame.session&&prior.position<=frame.position)prior.activated=true;
+        for(const prior of this.frames)if(prior.session===frame.session&&(this.options.chapter_id?prior===frame:prior.position<=frame.position))prior.activated=true;
       });
       try{await frame.activating;}catch(error){this.error=error.message;return {text:this.error,stopped:true};}
       this.onUpdate();

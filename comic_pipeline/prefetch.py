@@ -37,7 +37,7 @@ class PrefetchSession:
         parallelism=value.get("prefetch_parallelism",1)
         if type(parallelism) is not int or not 1<=parallelism<=MAX_PREFETCH:
             raise ValueError("同時預翻數量須為 1–5 個畫面")
-        options = {key:value[key] for key in ("mode","ocr_model","translator","model","cleaning","layout","work_id","segment_id","catalogue_id","catalogue_epoch","gpu_epoch","gemini_cache","gemini_tier","prefetch_parallelism","gemini_backend","vertex_project","vertex_location") if key in value}
+        options = {key:value[key] for key in ("mode","ocr_model","translator","model","cleaning","layout","work_id","segment_id","catalogue_id","catalogue_epoch","gpu_epoch","gemini_cache","gemini_tier","prefetch_parallelism","gemini_backend","vertex_project","vertex_location","chapter_id") if key in value}
         options["memory_tokens"] = memory_token_limit(value.get("memory_tokens", MEMORY_TOKEN_BUDGET))
         if options.get("work_id"):
             _,segment = store.selection(options["work_id"],options.get("segment_id",""))
@@ -101,6 +101,16 @@ class PrefetchSession:
         if not self.active:
             raise ValueError("預翻譯已停止，請重新開始")
         index = next((i for i,e in enumerate(self.entries) if e["page_id"]==page_id),None)
+        if self.options.get('chapter_id'):
+            if index is None or not self.entries[index].get('done'):raise ValueError('本頁整話譯文尚未完成')
+            entry=self.entries[index]
+            if not entry.get('activated') and self.memory:
+                with store.transaction():
+                    if store.state_token(self.options['work_id'],self.options['segment_id'])!=self.expected:raise ValueError('作品記憶已變更，請重新開始')
+                    if entry.get('commit') and not store.commit_page(entry['commit']):raise ValueError('逐頁記憶保存失敗')
+                    self.expected=store.state_token(self.options['work_id'],self.options['segment_id'])
+            entry['activated']=True;self.activated=max(self.activated,index);self.touched=time.monotonic()
+            return entry['job']
         if index is None or any(not e.get("done") for e in self.entries[:index+1]):
             raise ValueError("這個畫面的預翻譯尚未完成")
         self.touched = time.monotonic()

@@ -127,13 +127,23 @@ class ReaderHandler(BaseHTTPRequestHandler):
             return self.json(403, {"error": "不允許的來源"})
         path = urlsplit(self.path).path
         if path == "/api/health":
-            return self.json(200, dict(app="comic-reader", version="0.26.0", ready=True,database="sqlite",database_ready=True,
+            return self.json(200, dict(app="comic-reader", version="0.27.0", ready=True,database="sqlite",database_ready=True,
                                        extension_id=extension_id(), processing_frame_policy=FRAME_POLICY,
                                        text_direction_policy=ORIENTATION_POLICY, lama_cleanup_version=LAMA_CLEANUP_VERSION,
                                        source_layout_policy=SOURCE_LAYOUT_POLICY, text_render_policy=TEXT_RENDER_POLICY,
                                        overlay_policy=OVERLAY_POLICY, native_resolution_policy=NATIVE_POLICY))
         if path == "/api/settings":
             return self.json(200, dict(self.server.service.settings(), extension_path=str(EXTENSION)))
+        if path == '/api/chapters':
+            try:return self.json(200,dict(runs=self.server.service.chapters.store.list(parse_qs(urlsplit(self.path).query).get('work',[''])[0])))
+            except ValueError:return self.json(404,dict(error='找不到作品'))
+        if path.startswith('/api/chapters/'):
+            parts=path.strip('/').split('/')
+            try:
+                if len(parts)==3:return self.json(200,self.server.service.chapters.status(parts[2]))
+                if len(parts)==4 and parts[3]=='frames':return self.json(200,self.server.service.chapters.frames(parts[2]))
+                if len(parts)==4 and parts[3]=='pages':return self.json(200,self.server.service.chapters.store.pages(parts[2]))
+            except ValueError:return self.json(404,dict(error='找不到整話翻譯紀錄'))
         if path == "/api/gpu":
             return self.json(200, self.server.service.gpu_status())
         if path == "/api/gemini/cache":
@@ -299,6 +309,13 @@ class ReaderHandler(BaseHTTPRequestHandler):
                 return self.json(202, self.server.service.submit(payload))
             if path == "/api/prefetch":
                 return self.json(201, self.server.service.create_prefetch(payload))
+            if path=='/api/chapters':return self.json(201,self.server.service.chapters.create(payload))
+            if path.startswith('/api/chapters/'):
+                parts=path.strip('/').split('/')
+                if len(parts)==4:
+                    if parts[3]=='frames':return self.json(202,self.server.service.chapters.enqueue_upload(parts[2],payload))
+                    if parts[3]=='understand':return self.json(202,self.server.service.chapters.understand(parts[2]))
+                    if parts[3]=='cancel':return self.json(200,self.server.service.chapters.cancel(parts[2]))
             if path == "/api/works":
                 return self.json(202, self.server.service.create_work(payload))
             if path == "/api/library/books":

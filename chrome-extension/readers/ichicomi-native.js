@@ -1,7 +1,7 @@
 /* Read-ahead is limited to main pages provided by this open chapter's reader. */
 (()=>{
   "use strict";
-  if(globalThis.ComicIchicomiNative?.status?.()?.version===2)return;
+  if(globalThis.ComicIchicomiNative?.status?.()?.version===2&&globalThis.ComicIchicomiNative.chapter)return;
   let preparing=false,lastError='',pageCount=0;
   const reference=()=>location.hostname==='ichicomi.com'&&/^\/episode\/[1-9]\d{0,19}\/?$/.test(location.pathname)?'ichicomi:episode:'+location.pathname.match(/\d+/)[0]:'';
   function status(){return {version:2,native_pages:true,ready:!!pageCount,page_count:pageCount,...ComicIchicomiImage.status(),last_error:lastError};}
@@ -24,5 +24,6 @@
     }catch(error){lastError=error.name==='TimeoutError'?'一迅プラス載入逾時，稍後重試。':error.message;throw new Error(lastError);}
     finally{preparing=false;}
   }
-  globalThis.ComicIchicomiNative={prepare,status};
+  function chapter(input){const product=ComicIchicomiImage.product();return {book_ref:reference(),total:ComicIchicomiImage.groups(product.pageStructure,input.layout?.mode).length};}
+  globalThis.ComicIchicomiNative={prepare,status,chapter};
 })();

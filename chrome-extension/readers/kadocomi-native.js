@@ -1,6 +1,6 @@
 (()=>{
   "use strict";
-  if(globalThis.ComicKadoNative)return;
+  if(globalThis.ComicKadoNative?.chapter)return;
   let preparing=false,lastError='',pageCount=0;
   const status=()=>({version:1,native_pages:true,ready:!!pageCount,page_count:pageCount,...ComicKadoImage.status(),last_error:lastError});
   async function prepare(input){
@@ -23,5 +23,6 @@
     }catch(error){lastError=error.name==='TimeoutError'?'カドコミ載入逾時，稍後重試。':error.message;throw Error(lastError);}
     finally{preparing=false;}
   }
-  globalThis.ComicKadoNative={prepare,status};
+  async function chapter(input){const data=await ComicKadoImage.episode(input.layout);return {book_ref:ComicKadoImage.reference(),total:ComicKadoImage.groups(input.layout,data.pages.length).length};}
+  globalThis.ComicKadoNative={prepare,status,chapter};
 })();

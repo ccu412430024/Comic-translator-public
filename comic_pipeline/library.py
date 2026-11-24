@@ -314,6 +314,11 @@ class WorkLibrary:
             where = "work_id=?"+(" AND segment_id=?" if segment else "")
             params = (identifier, segment) if segment else (identifier,)
             db.execute("DELETE FROM translations WHERE "+where, params)
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='chapter_runs'").fetchone():
+                runs=db.execute('SELECT id,options FROM chapter_runs WHERE work_id=?',(identifier,)).fetchall()
+                for run in runs:
+                    if not segment or json.loads(run['options']).get('segment_id')==segment:
+                        db.execute('DELETE FROM chapter_runs WHERE id=?',(run['id'],))
             if not translations:
                 db.execute("DELETE FROM pages WHERE "+where, params)
             self._invalidate(db, identifier)
@@ -342,4 +347,12 @@ class WorkLibrary:
             result.update(format="comic-library-work-v1", work=self.detail(identifier), translations=[dict(r) for r in self.memory.db.execute("SELECT * FROM translations WHERE work_id=?", (identifier,))])
             for row in result["translations"]:
                 row["blocks"] = json.loads(row["blocks"])
+            if self.memory.db.execute("SELECT 1 FROM sqlite_master WHERE name='chapter_runs'").fetchone():
+                runs=[dict(r) for r in self.memory.db.execute('SELECT * FROM chapter_runs WHERE work_id=? ORDER BY created',(identifier,))]
+                for run in runs:
+                    for key in ('options','context','usage'):run[key]=json.loads(run[key])
+                    run['pages']=[dict(r) for r in self.memory.db.execute('SELECT * FROM chapter_pages WHERE run_id=? ORDER BY page_index',(run['id'],))]
+                    for page in run['pages']:
+                        for key in ('blocks','observations','metrics'):page[key]=json.loads(page[key])
+                result['chapter_runs']=runs
             return result

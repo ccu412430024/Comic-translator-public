@@ -159,6 +159,9 @@ class GeminiTranslator:
         from .layout import png_bytes
         self.images = [png_bytes(image)]
 
+    def set_chapter_context(self,context):
+        self.chapter_context=context
+
     def translate(self, blocks, source="ja", target="zh-TW", page_id=""):
         if not blocks:
             return {}
@@ -185,14 +188,17 @@ class GeminiTranslator:
             scope=str(work.get("id","generic"))+":"+str(work.get("profile_revision",0))
             memory_prefix, dynamic_memory = _memory_sections(bounded)
         base_prefix = BASE_PREFIX
-        stable_prefix = base_prefix + memory_prefix
+        from .chapter_translation import translation_reference
+        chapter=getattr(self,'chapter_context',None)
+        stable_prefix = base_prefix + memory_prefix + (translation_reference(chapter) if chapter else '')
+        if chapter:scope+=':chapter:'+chapter['digest']
         page_text = json.dumps({"source": source, "target": target,
                         "blocks": [{"id": b["id"], "text": b["source_text"], "bbox": b["bbox"]} for b in blocks]},
                        ensure_ascii=False)
         options = dict(stable_prefix=stable_prefix,cache_scope=scope)
         if cached_context is not None:
             fallback_prefix, fallback_dynamic = _memory_sections(combined_context)
-            options["uncached_prompt"] = base_prefix + fallback_prefix + fallback_dynamic + page_text
+            options["uncached_prompt"] = base_prefix + fallback_prefix + (translation_reference(chapter) if chapter else '') + fallback_dynamic + page_text
         result, metadata = self.client.generate_json(stable_prefix+dynamic_memory+page_text, self.images, schema,**options)
         if not isinstance(result, dict):
             raise TranslationError("翻譯服務回傳的內容不是譯文物件，請重新翻譯本頁。", "translation_object_invalid")

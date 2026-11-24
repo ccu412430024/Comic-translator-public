@@ -10,11 +10,14 @@ const composeUrl='data:text/javascript;base64,'+Buffer.from(compose).toString('b
 const {rgbDifference}=await import(composeUrl);
 const queueSource=(await readFile(new URL('read-ahead.js',root),'utf8')).replace('"./frame-utils.js"',JSON.stringify(composeUrl));
 const {ReadAheadQueue}=await import('data:text/javascript;base64,'+Buffer.from(queueSource).toString('base64'));
+const queueUrl='data:text/javascript;base64,'+Buffer.from(queueSource).toString('base64');
+const chapterSource=(await readFile(new URL('chapter-ahead.js',root),'utf8')).replace("'./read-ahead.js'",JSON.stringify(queueUrl));
+const {ChapterReadAheadQueue}=await import('data:text/javascript;base64,'+Buffer.from(chapterSource).toString('base64'));
 const source=(await readFile(new URL('background.js',root),'utf8')).replace(/^import .*?;\r?\n/gm,'');
 const cid='11111111-2222-4333-8444-555555555555',book_ref='bookwalker:'+cid;
 const tab={id:7,windowId:1,url:'https://viewer.bookwalker.jp/03/30/viewer.html?cid='+cid};
 
-function harness(connection={}, {sparseOverlay=false,nativeSources=false,bookRef=book_ref}={}){
+function harness(connection={}, {sparseOverlay=false,nativeSources=false,bookRef=book_ref,chapterFrames=0}={}){
   const book_ref=bookRef;
   let current=1,sequence=0,branches=0,blocked=null;
   const calls=[],messages=[],saved={},jobs=new Map();
@@ -29,6 +32,9 @@ function harness(connection={}, {sparseOverlay=false,nativeSources=false,bookRef
     if(path==='/api/settings')return response({reader_prefetch:true,reader_platforms:['bookwalker','pixiv','ichicomi','kadocomi'],bookwalker_prefetch:true,bookwalker_prefetch_version:2,prefetch_parallelism_max:5,prefetch_count_max:5,has_gemini_key:true,model:'gemini-test',gpu_epoch:4,native_resolution:{platforms:["bookwalker","pixiv","ichicomi","kadocomi"]},...connection});
     if(path==='/api/gpu/release')return response({state:'releasing',gpu_epoch:5});
     if(path==='/api/reader-diagnostics')return response({});
+    if(path==='/api/chapters')return response({id:'chapter-run'});
+    if(path==='/api/chapters/chapter-run/frames'&&!data)return response({frames:calls.filter(c=>c.path===path&&c.data).map(c=>{const {image,native_source,sample,...m}=c.data;return {...m,sample_b64:Buffer.from(sample).toString('base64')};})});
+    if(path.startsWith('/api/chapters/'))return response({state:'ready',uploaded_frames:calls.filter(c=>c.path.endsWith('/frames')&&c.data).length});
     if(path==='/api/prefetch')return response({id:'branch-'+(++branches)});
     if(path==='/api/jobs'||path.endsWith('/pages')){
       const position=Number(data.page_id||data.image.match(/page-(\d+)/)[1]);
@@ -51,12 +57,12 @@ function harness(connection={}, {sparseOverlay=false,nativeSources=false,bookRef
         if(duplicate)throw Error("Duplicate file specified: '"+duplicate+"'.");
         if(request.files.includes('reader-content.js'))assert.ok(request.files.includes('floating-panel.js')&&request.files.indexOf('floating-panel.js')<request.files.indexOf('reader-content.js'),'Load shared controls before automatic reader');return [];
       }
-      if(request.args){const input=request.args[0];if(input.include_native)assert.equal(input.anchor_position,current);const positions=Array.from({length:input.count+1},(_,i)=>input.position+i*2);
+      if(request.args){const input=request.args[0];if(input.chapter)return [{result:{book_ref,total:chapterFrames}}];if(input.include_native&&!chapterFrames)assert.equal(input.anchor_position,current);const positions=Array.from({length:input.count+1},(_,i)=>input.position+i*2);
         return [{result:{book_ref,positions,frames:positions.filter(p=>p===input.position||!input.known_positions?.includes(p)).map(p=>{const value=frame(p);if(!input.include_native)delete value.native_source;return value;}),native:{ready:true,...(nativeSources?{native_pages:true}:{})}}}];}
       return [{result:{frame:frame(current),book_ref}}];
     }}};
-  const factory=new Function('chrome','fetch','createImageBitmap','btoa','setTimeout','rgbDifference','sample','ReadAheadQueue','crypto',source+'\nreturn {startAhead,ahead,retargetAhead,restoreAhead,stopAhead,releaseGpu,running,currentStableFrame};');
-  const api=factory(chrome,fetch,async blob=>({tag:blob.tag,width:2560,height:1239,close(){}}),value=>Buffer.from(value,'binary').toString('base64'),setTimeout,rgbDifference,(bitmap,w=160,h=96)=>pixels(bitmap.tag,w,h),ReadAheadQueue,{randomUUID:()=> 'run'});
+  const factory=new Function('chrome','fetch','createImageBitmap','btoa','setTimeout','rgbDifference','sample','ReadAheadQueue','ChapterReadAheadQueue','crypto',source+'\nreturn {startAhead,ahead,retargetAhead,restoreAhead,stopAhead,releaseGpu,running,currentStableFrame};');
+  const api=factory(chrome,fetch,async blob=>({tag:blob.tag,width:2560,height:1239,close(){}}),value=>Buffer.from(value,'binary').toString('base64'),setTimeout,rgbDifference,(bitmap,w=160,h=96)=>pixels(bitmap.tag,w,h),ReadAheadQueue,ChapterReadAheadQueue,{randomUUID:()=> 'run'});
   return {api,calls,messages,saved,frame,set current(value){current=value;},get state(){return api.ahead.get(7);},blockJob(){let release;const promise=new Promise(resolve=>{release=resolve;});blocked={promise};return release;}};
 }
 const options={book_ref,prefetch_count:2,mode:'standard',ocr_model:'nar',translator:'gemini',model:'gemini-test',catalogue_id:'catalogue-a',catalogue_epoch:'epoch-a'};
@@ -205,4 +211,33 @@ test('Vertex rolling jobs and worker snapshots keep connection fields without OA
     assert.equal(call.data.gemini_backend,'vertex');assert.equal(call.data.vertex_project,'test-project');assert.equal(call.data.vertex_location,'global');
   }
   assert.equal(h.state.payload.gemini_backend,'vertex');assert.ok(!JSON.stringify(h.saved).includes('private-token'));
+});
+
+
+test('joint chapter collects all sources before generation, translates past five frames and restores compact metadata',async()=>{
+  const book='kadocomi:episode:KC_0000010000000001_E',kadoTab={...tab,url:'https://comic-walker.com/detail/KC_000001_S/episodes/KC_0000010000000001_E?episodeType=first'};
+  const h=harness({chapter_platforms:['kadocomi'],chapter_max_frames:200},{bookRef:book,nativeSources:true,sparseOverlay:true,chapterFrames:16});
+  h.current=7;
+  await h.api.startAhead(kadoTab,{...options,book_ref:book,translation_scope:'chapter',prefetch_parallelism:5});
+  assert.equal(h.state.queue.ready,16,h.state.notice);
+  const collected=h.calls.filter(c=>c.path==='/api/chapters/chapter-run/frames');
+  assert.equal(collected.length,16);
+  assert.ok(collected.every((c,i)=>c.data.position===i+1&&c.data.native_source));
+  const understood=h.calls.findIndex(c=>c.path.endsWith('/understand'));
+  assert.ok(h.calls.indexOf(collected.at(-1))<understood);
+  const submitted=h.calls.filter(c=>c.path.endsWith('/pages'));
+  assert.equal(submitted.length,16);
+  assert.ok(h.calls.indexOf(submitted[0])>understood);
+  assert.ok(submitted.every(c=>c.data.image.startsWith('chapter:')&&!c.data.native_source));
+  assert.ok(!h.calls.some(c=>c.path==='/api/jobs'),'No page is committed as foreground before being viewed');
+  await h.state.queue.view({page_id:'7',sample:h.frame(7).sample});
+  assert.deepEqual(h.state.queue.frames.filter(f=>f.activated).map(f=>f.position),[7]);
+  assert.ok(!JSON.stringify(h.saved).includes('native-private'));
+  assert.ok(h.saved['comicAhead-7'].queue.frames.every(f=>!f.sample&&!f.sample_b64&&!f.job?.metrics));
+  assert.ok(JSON.stringify(h.saved).length<64000,'Chapter snapshots fit even with multiple open readers');
+  h.api.ahead.clear();await h.api.restoreAhead(kadoTab);
+  assert.ok((await h.state.queue.view({page_id:'16',sample:h.frame(16).sample})).image);
+  assert.equal(h.calls.filter(c=>c.path.endsWith('/pages')).length,16,'Restoring a worker does not regenerate translated pages');
+  await h.api.stopAhead(7);
+  assert.ok(h.calls.some(c=>c.path==='/api/chapters/chapter-run/cancel'));
 });

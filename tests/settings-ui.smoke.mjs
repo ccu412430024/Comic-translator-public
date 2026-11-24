@@ -18,7 +18,7 @@ let settings={gemini_backend:'developer',has_gemini_key:false,gemini_ready:false
   vertex_project:'example-project',vertex_location:'global',vertex_auth:{message:'本機登入已備妥'},
   model:'gemini-3.5-flash-lite',gemini_models:[{id:'gemini-3.5-flash-lite',name:'Gemini 3.5 Flash-Lite'},{id:'gemini-3.8-flash',name:'Gemini 3.8 Flash'}],
   extension_path:'C:\\Example\\chrome-extension',memory_budget:{choices:[6000,12000,24000,48000]},
-  cleaning_modes:[],layout_modes:[],ocr_models:[],prefetch_count_max:5,prefetch_parallelism_max:5,
+  cleaning_modes:[],layout_modes:[],ocr_models:[],prefetch_count_max:5,prefetch_parallelism_max:5,chapter_platforms:['pixiv','ichicomi','kadocomi'],
   gemini_acceleration:true,gpu_release:true,gpu_state:{state:'idle'},gemini_cache:{active:0},
   capabilities:{ocr:{},cleaning:{},layout:{}}};
 for(const [group,ids] of Object.entries({ocr:['base','nar','paddle'],cleaning:['standard','comic-original','ctd-lama','ctd-aot','hybrid-lama','hybrid-aot'],layout:['contour','rectangle','comic-original','sam']})){
@@ -78,9 +78,9 @@ async function tooltip(page,selector){
       const originalFetch=window.fetch.bind(window);
       window.fetch=(url,options)=>originalFetch(typeof url==='string'?url.replace('http://127.0.0.1:8765',location.origin):url,options);
       window.testWrites=[];window.testMessages=[];
-      const prefs={mode:'tiled',ocr_model:'nar',translator:'gemini',cleaning:'hybrid-lama',layout:'contour',prefetch_count:3,prefetch_parallelism:2,memory_tokens:24000,gemini_cache:'explicit',gemini_tier:'standard',model:'gemini-3.5-flash-lite'};
+      const prefs={mode:'tiled',ocr_model:'nar',translator:'gemini',cleaning:'hybrid-lama',layout:'contour',translation_scope:'chapter',prefetch_count:3,prefetch_parallelism:2,memory_tokens:24000,gemini_cache:'explicit',gemini_tier:'standard',model:'gemini-3.5-flash-lite'};
       window.chrome={storage:{local:{async get(){return prefs;},async set(value){Object.assign(prefs,value);window.testWrites.push(value);}},session:{async get(){return {};},async set(){},async remove(){}}},
-        tabs:{async query(){return [{id:7,title:'漫畫閱讀',url:'https://viewer.bookwalker.jp/03/30/viewer.html?cid=00000000-0000-0000-0000-000000000000'}];}},
+        tabs:{async query(){return [{id:7,title:'漫畫閱讀',url:location.search.includes('chapter')?'https://comic.pixiv.net/viewer/stories/12345':'https://viewer.bookwalker.jp/03/30/viewer.html?cid=00000000-0000-0000-0000-000000000000'}];}},
         scripting:{async executeScript(){return [];}},runtime:{async sendMessage(value){window.testMessages.push(value);return {ok:true};}}};
     });
     const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));
@@ -136,6 +136,14 @@ async function tooltip(page,selector){
     assert.match(await page.locator('#layout-explanation').textContent(),/Comic Translate/);
     await page.locator('#mode').scrollIntoViewIfNeeded();await screenshot(page,'popup-options');
     const capture=await page.locator('#capture').boundingBox();assert.ok(capture.y>=0&&capture.y+capture.height<=600,'Translation button remains visible while scrolling');
+    assert.equal(await page.locator('#translation-scope').inputValue(),'page','BookWalker does not guess a chapter boundary');
+    await page.goto(origin+'/popup/popup.html?chapter');await page.waitForFunction(()=>!document.querySelector('#capture').disabled);
+    assert.equal(await page.locator('#translation-scope').inputValue(),'chapter','Supported reader restores the selected scope');
+    assert.equal(await page.locator('#prefetch-count').isDisabled(),true);
+    assert.equal(await page.locator('#capture').textContent(),'開始整話翻譯');
+    assert.equal(await page.locator('#chapter-note').isVisible(),true);
+    await page.locator('#translation-scope').scrollIntoViewIfNeeded();await tooltip(page,'[data-help=chapter]');
+    await noOverflow(page);await screenshot(page,'popup-chapter');
     assert.ok(requests.every(x=>!x.path.includes('/jobs')),'No translation jobs created');
     assert.deepEqual(errors,[]);console.log('Settings/popup browser regression passed (mock API, zero Google requests).');
     await context.close();
