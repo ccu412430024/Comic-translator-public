@@ -32,6 +32,31 @@ class FakeEngine:
 
 
 class ProcessingTests(unittest.TestCase):
+    def test_cached_pure_ellipsis_uses_vertical_lettering_without_retranslation(self):
+        calls = Counter()
+        class Engine(FakeEngine):
+            def detect(self, pixels):
+                return [SimpleNamespace(xyxy=[40, 30, 75, 200], bubble_xyxy=None,
+                    direction="vertical", font_color=[0, 0, 0], text_class="text_bubble")]
+            def recognize(self, pixels, blocks):
+                # The live OCR mistook part of the ellipsis for a long-vowel mark.
+                return ["ー…"]
+        class Translator:
+            requests = []
+            def translate(self, blocks):
+                calls["translate"] += 1
+                return {b["id"]: "……" for b in blocks}
+        processor = ReaderProcessor(Engine(), lambda *_: Translator())
+        image = Image.new("RGB", (120, 240), "white")
+        settings = dict(key="", model="test", cleaning="standard", layout="contour")
+        first = processor.process(image, "standard", "test", settings, lambda *_: None)
+        second = processor.process(image, "standard", "test", settings, lambda *_: None)
+        for result in (first, second):
+            self.assertEqual(result["metrics"]["lettering"][0]["direction"], "vertical-rtl")
+            self.assertEqual(result["blocks"][0]["translation"], "……")
+        self.assertTrue(second["metrics"]["translation_cached"])
+        self.assertEqual(calls["translate"], 1)
+
     def test_model_switch_retranslates_and_returning_to_same_model_reuses_its_translation(self):
         calls = Counter()
         class Translator:

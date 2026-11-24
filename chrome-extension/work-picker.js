@@ -2,16 +2,16 @@
 (()=>{
   const statuses={empty:"尚未建檔",building:"Gemini 正在搜尋與整理…",ready:"作品資料已備妥",error:"作品建檔未完成",interrupted:"上次建檔已中斷"};
   function create({container,api,model,onChange=()=>{},compact=false,scope=()=>""}){
-    container.innerHTML=`<label class="field">作品記憶<select data-work="select"><option value="">不使用作品記憶</option></select></label>
-      <div data-work="chosen" hidden><label class="field">閱讀段落<select data-work="segment"></select></label><p data-work="state" class="hint" role="status"></p>
+    container.innerHTML=`<label class="field">使用哪部作品的記憶<button type="button" class="ui-info" data-help="work">?</button><select data-work="select"><option value="">不使用作品記憶</option></select></label>
+      <div data-work="chosen" hidden><label class="field">閱讀段落<button type="button" class="ui-info" data-help="segment">?</button><select data-work="segment"></select></label><p data-work="state" class="hint" role="status"></p>
       <label class="work-check"><input type="checkbox" data-work="force">重新翻譯本頁，不重用譯文</label></div>
-      <details data-work="details"><summary>建立作品／管理記憶</summary>
+      <details data-work="details"><summary>建立作品與管理記憶</summary>
       <label class="field">日文書名<input data-work="title" type="text" maxlength="300" autocomplete="off" placeholder="輸入日文書名，或從閱讀器取得"></label>
       <label class="field">作者（可留空）<input data-work="author" type="text" maxlength="200" autocomplete="off"></label>
       <label class="field">卷數／起始段落（可留空）<input data-work="volume" type="text" maxlength="200" placeholder="例如：第 1 卷"></label>
-      <label class="field">資料搜尋方式<select data-work="method"><option value="web">公開網路搜尋＋Gemini 整理（預設）</option><option value="gemini">Gemini 內建 Google 搜尋</option></select></label>
-      <label class="field">建檔搜尋模型<select data-work="research-model"><option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite</option><option value="gemini-3.8-flash">Gemini 3.8 Flash</option><option value="gemini-3.1-pro-preview">Gemini 3.1 Pro</option><option value="">沿用目前翻譯模型</option></select></label>
-      <p class="hint">預設由公開搜尋、百科與關聯網站取得資料，Gemini 規劃與整理；不需要內建搜尋權限。內建 Google 搜尋依 API 方案；資料整理沿用目前翻譯模型。</p>
+      <label class="field">資料搜尋方式<select data-work="method"><option value="web">公開搜尋＋Gemini 整理（預設）</option><option value="gemini">Gemini 內建 Google 搜尋</option></select></label>
+      <label class="field">作品建檔模型<button type="button" class="ui-info" data-help="research">?</button><select data-work="research-model"><option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite</option><option value="gemini-3.8-flash">Gemini 3.8 Flash</option><option value="gemini-3.1-pro-preview">Gemini 3.1 Pro</option><option value="">沿用目前翻譯模型</option></select></label>
+      <p class="hint">公開搜尋會先查網站，再由目前的翻譯模型整理；內建 Google 搜尋則由選定模型完成。兩種方式都會沿用目前的 AI Studio／Vertex AI 連線。</p>
       <button type="button" data-work="create" class="secondary">搜尋並建立作品</button>
       <div data-work="manage" hidden><button type="button" data-work="research" class="secondary">重新搜尋作品資料</button>
       <label class="field">從此處開始新段落<input data-work="label" type="text" maxlength="200" placeholder="例如：第 2 卷／跳讀至新章"></label>
@@ -20,6 +20,7 @@
       <a data-work="view" target="_blank" rel="noopener">查看作品資料與來源</a><div data-work="profile" hidden></div></div>
       <p class="hint">建檔可參考官方網站、百科及社群等來源。開啟後，本機保存原文、譯文與摘要，並將相關上下文提供給 Gemini；圖片不存入作品記憶。</p>
       </details><p data-work="message" class="hint" role="status"></p>`;
+    globalThis.ComicUiHelp?.install(container);
     const el=name=>container.querySelector(`[data-work="${name}"]`);
     let selected=null,timer=null,serial=0,requested="",requestedSegment="",disposed=false,loading=false;
     const selectedValue=()=>({work_id:selected?.id||"",segment_id:selected?el("segment").value||"":"",force_translation:el("force").checked,loading});

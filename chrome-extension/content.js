@@ -2,17 +2,17 @@
   "use strict";
   if(globalThis.__comicReaderOverlay)return;
   globalThis.__comicReaderOverlay=true;
-  let serial=0,host=null,root=null,canvas=null,bar=null,label=null,toggle=null,selection=null,snapshot=null;
+  let serial=0,host=null,root=null,canvas=null,panel=null,toggle=null,selection=null,snapshot=null;
   let pageWatch=null,watchTimer=null,captureCheck=null;
   const checks=new Set();
-  const css=`:host{all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483647;font:14px/1.5 'Microsoft JhengHei',sans-serif}canvas{position:fixed;pointer-events:none}.bar{position:fixed;right:14px;top:14px;max-width:420px;display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:9px;background:#173c2f;color:#fff;box-shadow:0 2px 16px #0004;pointer-events:auto}.bar span{font-size:12px}.bar button{background:#edf4e8;color:#214531;border:0;border-radius:5px;padding:6px 9px;cursor:pointer;font:12px 'Microsoft JhengHei',sans-serif}.selector{position:fixed;inset:0;pointer-events:auto;cursor:crosshair;background:#0003}.selector p{position:fixed;top:20px;left:50%;transform:translateX(-50%);background:#173c2f;color:white;padding:10px 16px;border-radius:8px;margin:0}.box{position:fixed;border:2px solid #66e59e;background:#63e39e22;pointer-events:none}`;
+  const css=`:host{all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483647;font:14px/1.5 'Microsoft JhengHei',sans-serif}canvas{position:fixed;pointer-events:none}.selector{position:fixed;inset:0;pointer-events:auto;cursor:crosshair;background:#0003}.selector p{position:fixed;top:20px;left:50%;transform:translateX(-50%);background:#173c2f;color:white;padding:10px 16px;border-radius:8px;margin:0}.box{position:fixed;border:2px solid #66e59e;background:#63e39e22;pointer-events:none}`;
   function mount(){
     if(host?.isConnected)return;
     host=document.createElement("div");host.dataset.comicReader="overlay";root=host.attachShadow({mode:"closed"});
     const sheet=new CSSStyleSheet();sheet.replaceSync(css);root.adoptedStyleSheets=[sheet];
     (document.fullscreenElement||document.documentElement).append(host);
   }
-  function clear(){serial++;selection?.cancel();selection=null;host?.remove();host=root=canvas=bar=label=toggle=null;snapshot=null;pageWatch=captureCheck=null;clearInterval(watchTimer);watchTimer=null;for(const timer of checks)clearTimeout(timer);checks.clear();}
+  function clear(){serial++;selection?.cancel();selection=null;panel?.dispose();panel=null;host?.remove();host=root=canvas=toggle=null;snapshot=null;pageWatch=captureCheck=null;clearInterval(watchTimer);watchTimer=null;for(const timer of checks)clearTimeout(timer);checks.clear();}
   function state(){return {width:innerWidth,height:innerHeight,x:scrollX,y:scrollY,url:location.href};}
   function samePosition(){const now=state();return snapshot&&now.width===snapshot.width&&now.height===snapshot.height&&now.x===snapshot.x&&now.y===snapshot.y&&now.url===snapshot.url;}
   function checkPage(){if(!snapshot||selection||document.hidden)return;if(!samePosition()||pageWatch?.changed())clear();}
@@ -27,10 +27,8 @@
   }
   function status(text){
     mount();host.style.visibility="visible";
-    if(!bar){bar=document.createElement("div");bar.className="bar";
-      for(const type of ["pointerdown","pointerup","click","dblclick","keydown"])bar.addEventListener(type,event=>event.stopPropagation());
-      label=document.createElement("span");bar.append(label);const close=document.createElement("button");close.textContent="關閉";close.onclick=clear;bar.append(close);root.append(bar);}
-    label.textContent=text;
+    if(!panel)panel=ComicFloatingPanel.create({root,host,onClose:clear});
+    panel.status(text);
   }
   async function painted(){await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));}
   function selectRect(){
@@ -71,12 +69,13 @@
         const binary=atob(message.image.split(",")[1]);const bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));
         const bitmap=await createImageBitmap(new Blob([bytes],{type:"image/png"}));
         if(!current(message.token)){bitmap.close();sendResponse({current:false});return;}
-        canvas=document.createElement("canvas");canvas.width=bitmap.width;canvas.height=bitmap.height;
+        canvas=globalThis.ComicNativeLayer?.paint(bitmap,message.metrics?.native_resolution,message.surfaces||globalThis.ComicNativeLayer?.fromRegions(message.surface_regions,message.rect));
+        if(!canvas){canvas=document.createElement("canvas");canvas.width=bitmap.width;canvas.height=bitmap.height;
         Object.assign(canvas.style,{left:message.rect.x+"px",top:message.rect.y+"px",width:message.rect.width+"px",height:message.rect.height+"px"});
-        canvas.getContext("2d").drawImage(bitmap,0,0);bitmap.close();root.prepend(canvas);
+        canvas.getContext("2d").drawImage(bitmap,0,0);}bitmap.close();root.prepend(canvas);
         captureCheck=message.watch||null;
         status([message.metrics.mode_name,message.metrics.cleaning_name,message.metrics.layout_name,message.metrics.model,message.metrics.memory?.work_title,`${message.metrics.translated_blocks} 處文字`,globalThis.ComicGeminiStatus?.format(message.metrics),message.metrics.memory?.error].filter(Boolean).join(" · "));
-        toggle=document.createElement("button");toggle.textContent="顯示原文";toggle.onclick=()=>{canvas.hidden=!canvas.hidden;toggle.textContent=canvas.hidden?"顯示譯文":"顯示原文";};bar.insertBefore(toggle,bar.lastChild);
+        toggle=document.createElement("button");toggle.textContent="顯示原文";toggle.onclick=()=>{canvas.hidden=!canvas.hidden;toggle.textContent=canvas.hidden?"顯示譯文":"顯示原文";};panel.actions.append(toggle);
         sendResponse({current:true});
       })().catch(()=>{status("無法顯示譯圖，請重新翻譯");sendResponse({current:false});});return true;
     }

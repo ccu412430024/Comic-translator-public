@@ -33,7 +33,7 @@ function update(){
   workPicker.setEnabled(gemini);
   $("check-gemini").disabled=!available||!hasKey||!modelPicker.valid()||checkingGemini;
   $("capture").disabled=$("select").disabled=!ready;
-  $("note").textContent=gemini?"本頁圖片與辨識文字會送至 Google Gemini API。":"只將辨識文字送至 Google 測試引擎。";
+  $("note").textContent=gemini?"本頁圖片、文字與選用的作品記憶會送至 Google Gemini。":"只將辨識文字送至 Google 免金鑰試用引擎。";
   if(available)$("status").textContent=gemini&&!hasKey?ComicGeminiConnection.problem(connectionSettings):gemini&&!modelPicker.valid()?"請輸入有效的 Gemini 模型 ID。":"";
 }
 $("gemini-backend").addEventListener("change",async()=>{
@@ -83,7 +83,7 @@ $("check-gemini").addEventListener("click",async event=>{
   finally{checkingGemini=false;update();if(modelPicker.value()===model&&$("translator").value==="gemini")$("status").textContent=message;}
 });
 $("cleaning").addEventListener("change",save);$("layout").addEventListener("change",save);
-$("comic-original").addEventListener("click",async event=>{event.preventDefault();$("cleaning").value=$("layout").value="comic-original";await save();$("processing-note").hidden=false;$("processing-note").textContent="已套用上游 AOT 消字＋Qt 排版。";});
+$("comic-original").addEventListener("click",async event=>{event.preventDefault();$("cleaning").value=$("layout").value="comic-original";await save();globalThis.ComicUiHelp?.refresh();$("processing-note").hidden=false;$("processing-note").textContent="已套用 Comic Translate 的 AOT 消字與 Qt 排版。";});
 $("capture").addEventListener("click",()=>start(false));$("select").addEventListener("click",()=>start(true));
 $("retry-service").addEventListener("click",()=>location.reload());
 $("clear").addEventListener("click",async()=>{await chrome.runtime.sendMessage({type:"comic:clear"});window.close();});
@@ -120,7 +120,7 @@ $("diagnose-reader").addEventListener("click",async()=>{
   try{
     const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
     if(!tab?.id)throw new Error("請先開啟 BookWalker 閱讀頁。");
-    await chrome.scripting.executeScript({target:{tabId:tab.id},files:["readers/registry.js","readers/bookwalker.js","readers/pixiv.js","book-context.js","bookwalker-reader.js"]});
+    await chrome.scripting.executeScript({target:{tabId:tab.id},files:["readers/registry.js","readers/bookwalker.js","readers/pixiv.js","readers/ichicomi.js","book-context.js","bookwalker-reader.js"]});
     const results=await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>globalThis.ComicBookWalker.diagnose()});
     const report=results[0]?.result;
     if(!report?.supported)throw new Error(report?.reason||"無法讀取閱讀器結構。");
@@ -160,19 +160,19 @@ $("enable-reader-network").addEventListener("click",async()=>{
   try{
     // Chrome requires this optional permission request directly in a user gesture.
     const granted=await chrome.permissions.request({permissions:["webRequest"],origins:["https://bw-bv-epubs.bookwalker.jp/*"]});
-    if(!granted)throw new Error("未開啟圖片請求診斷，可繼續使用原本的畫面翻譯。");
+    if(!granted)throw new Error("未開啟圖片請求診斷，仍可按「翻譯目前畫面」閱讀。");
     const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
     const current=ComicBookContext.fromMetadata(tab?.title,tab?.url);
     const result=await chrome.runtime.sendMessage({type:"comic:bw:network-watch",book_ref:current.ref});
     if(result?.error)throw new Error(result.error);
-    $("status").textContent="已開始觀察此書的圖片請求。請重新整理 BookWalker 閱讀頁，等漫畫載入，再按「檢查 BookWalker 預讀」。簽章網址只留在插件記憶體，不回報至本機服務。";
+    $("status").textContent="已開始觀察此書的圖片請求。請重新整理 BookWalker 閱讀頁，等漫畫載入，再按「檢查 BookWalker 預翻狀態」。簽章網址只留在插件記憶體，不回報至本機服務。";
   }catch(error){$("status").textContent=error.message;}
 });
 $("enable-reader-worker").addEventListener("click",async()=>{
   try{const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
     if(!tab?.id||!tab.url?.startsWith("https://viewer.bookwalker.jp/"))throw new Error("請在 BookWalker 閱讀頁使用。");
     await chrome.scripting.executeScript({target:{tabId:tab.id},world:"MAIN",files:["bookwalker-native.js","bookwalker-worker-probe.js"]});
-    $("status").textContent="已開始觀察閱讀器自身的圖片處理，三分鐘後自動停止。請正常翻一個畫面，等載入後按「檢查 BookWalker 預讀」；啟用後請勿重新整理。只回報訊息欄位、繪圖次數與尺寸，不回報金鑰或圖片內容。";
+    $("status").textContent="已開始觀察閱讀器自身的圖片處理，三分鐘後自動停止。請正常翻一個畫面，等載入後按「檢查 BookWalker 預翻狀態」；啟用後請勿重新整理。只回報訊息欄位、繪圖次數與尺寸，不回報金鑰或圖片內容。";
   }catch(error){$("status").textContent=error.message;}
 });
 (async()=>{
@@ -212,7 +212,7 @@ $("enable-reader-worker").addEventListener("click",async()=>{
     $("gemini-cloud-status").textContent=settings.gemini_acceleration?`目前雲端快取 ${settings.gemini_cache?.active||0} 筆`+(settings.gemini_cache?.last_translation?" · 上次 API："+ComicGeminiStatus.format(settings.gemini_cache.last_translation):""):"請更新本機服務以啟用加速選項。";
     for(const option of $("ocr-model").options){const capability=settings.capabilities?.ocr?.[option.value];option.disabled=capability?.available!==true;option.title=capability?.reason||"";}
     if($("ocr-model").selectedOptions[0]?.disabled)$("ocr-model").value="base";
-    for(const group of ["cleaning","layout"]){for(const option of $(group).options){const capability=settings.capabilities?.[group]?.[option.value];option.disabled=capability?.available!==true;if(option.disabled)option.textContent+="（未備妥）";}if($(group).selectedOptions[0]?.disabled)$(group).value=group==="cleaning"?"standard":"contour";}
+    for(const group of ["cleaning","layout"]){for(const option of $(group).options){const capability=settings.capabilities?.[group]?.[option.value];option.disabled=capability?.available!==true;option.title=capability?.reason||"";if(option.disabled)option.textContent+="（未備妥）";}if($(group).selectedOptions[0]?.disabled)$(group).value=group==="cleaning"?"standard":"contour";}
     $("comic-original").disabled=!["cleaning","layout"].every(group=>settings.capabilities?.[group]?.["comic-original"]?.available===true);
     $("connection").textContent="● 本機已連線";update();
     let binding={};
@@ -220,13 +220,13 @@ $("enable-reader-worker").addEventListener("click",async()=>{
       [activeTab]=await chrome.tabs.query({active:true,currentWindow:true});
       bookContext=ComicBookContext.fromMetadata(activeTab?.title,activeTab?.url);
       if(activeTab?.id&&/^https?:/.test(activeTab.url||"")){
-        try{await chrome.scripting.executeScript({target:{tabId:activeTab.id},files:["readers/registry.js","readers/bookwalker.js","readers/pixiv.js","book-context.js"]});const result=await chrome.scripting.executeScript({target:{tabId:activeTab.id},func:()=>globalThis.ComicBookContext.read(document,location.href)});if(result[0]?.result)bookContext=result[0].result;}catch{}
+        try{await chrome.scripting.executeScript({target:{tabId:activeTab.id},files:["readers/registry.js","readers/bookwalker.js","readers/pixiv.js","readers/ichicomi.js","book-context.js"]});const result=await chrome.scripting.executeScript({target:{tabId:activeTab.id},func:()=>globalThis.ComicBookContext.read(document,location.href)});if(result[0]?.result)bookContext=result[0].result;}catch{}
       }
       if(bookContext.ref){const saved=await chrome.storage.local.get("comicWorkBindings");binding=saved.comicWorkBindings?.[bookContext.ref]||{};}
       else if(activeTab?.id){const saved=await chrome.storage.session.get("comicWorkTab-"+activeTab.id);binding=saved["comicWorkTab-"+activeTab.id]||{};}
     }catch{}
     if(settings.library_management)await registerBook(binding.work_id||"",true);
-    workPicker.suggest(bookContext);await workPicker.load(binding);contextReady=true;update();
+    workPicker.suggest(bookContext);await workPicker.load(binding);contextReady=true;update();globalThis.ComicUiHelp?.refresh();
     const last=await chrome.storage.session.get("lastError");if(last.lastError){$("status").textContent=last.lastError;await chrome.storage.session.remove("lastError");}
     if(releasingGpu)releaseGpu(settings.gpu_state);
     else if(settings.gpu_state?.state==="released")$("status").textContent=settings.gpu_state.message;

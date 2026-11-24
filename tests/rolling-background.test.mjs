@@ -1,0 +1,181 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+const root=new URL('../chrome-extension/',import.meta.url);
+for(const file of ['readers/registry.js','readers/bookwalker.js','readers/pixiv.js'])new Function(await readFile(new URL('../chrome-extension/'+file,import.meta.url),'utf8'))();
+
+new Function(await readFile(new URL('gemini-connection.js',root),'utf8'))();
+const compose=(await readFile(new URL('bookwalker-compose.js',root),'utf8')).replace('"./frame-utils.js"',JSON.stringify(new URL('frame-utils.js',root).href));
+const composeUrl='data:text/javascript;base64,'+Buffer.from(compose).toString('base64');
+const {rgbDifference}=await import(composeUrl);
+const queueSource=(await readFile(new URL('read-ahead.js',root),'utf8')).replace('"./frame-utils.js"',JSON.stringify(composeUrl));
+const {ReadAheadQueue}=await import('data:text/javascript;base64,'+Buffer.from(queueSource).toString('base64'));
+const source=(await readFile(new URL('background.js',root),'utf8')).replace(/^import .*?;\r?\n/gm,'');
+const cid='11111111-2222-4333-8444-555555555555',book_ref='bookwalker:'+cid;
+const tab={id:7,windowId:1,url:'https://viewer.bookwalker.jp/03/30/viewer.html?cid='+cid};
+
+function harness(connection={}, {sparseOverlay=false,nativeSources=false}={}){
+  let current=1,sequence=0,branches=0,blocked=null;
+  const calls=[],messages=[],saved={},jobs=new Map();
+  const pixels=(tag,width=96,height=64)=>new Uint8ClampedArray(width*height*4).fill(tag);
+  const frame=position=>({position,width:2560,height:1239,rect:{x:0,y:0,width:1280,height:620},hash:'hash-'+position,image:'data:image/png;base64,page-'+position,...(nativeSources?{native_source:{image:'native-private-page-'+position,pages:[{index:position,bbox:[0,0,1440,2048]}]}}:{}),sample:Array.from(pixels(position)),background:'white',source_pages:[position],page_identity:{book_ref,pages:[{index:position,bbox:[0,0,1,1]}]},surface_regions:[{index:position,bbox:[.1,0,.9,1]}]});
+  const response=value=>({ok:true,async json(){return value;}});
+  const png=tag=>({tag,async arrayBuffer(){return new Uint8Array([tag]).buffer;}});
+  const fetch=async(url,options)=>{
+    if(url.startsWith('data:'))return {async blob(){return png(Number(url.match(/page-(\d+)/)[1]));}};
+    const path=url.replace('http://127.0.0.1:8765',''),data=options?.body?JSON.parse(options.body):undefined;
+    calls.push({path,data});
+    if(path==='/api/settings')return response({bookwalker_prefetch:true,bookwalker_prefetch_version:2,prefetch_parallelism_max:5,prefetch_count_max:5,has_gemini_key:true,model:'gemini-test',gpu_epoch:4,native_resolution:{platforms:["bookwalker","pixiv","ichicomi"]},...connection});
+    if(path==='/api/gpu/release')return response({state:'releasing',gpu_epoch:5});
+    if(path==='/api/reader-diagnostics')return response({});
+    if(path==='/api/prefetch')return response({id:'branch-'+(++branches)});
+    if(path==='/api/jobs'||path.endsWith('/pages')){
+      const position=Number(data.page_id||data.image.match(/page-(\d+)/)[1]);
+      const job={id:'job-'+(++sequence),state:'done',metrics:{},image_url:'/image/'+position,...(sparseOverlay?{overlay_url:'/overlay/'+position}:{})};jobs.set(job.id,job);return response(job);
+    }
+    if(path.startsWith('/image/')||path.startsWith('/overlay/'))return {ok:true,async blob(){return png(Number(path.split('/').at(-1)));}};
+    if(/^\/api\/jobs\/[^/]+$/.test(path)){
+      if(blocked){const next=blocked;blocked=null;await next.promise;}
+      const job=jobs.get(path.split('/').at(-1));if(!job)return {ok:false,async json(){return {error:'missing'};}};return response(job);
+    }
+    return response({ok:true});
+  };
+  const chrome={runtime:{id:'test',onMessage:{addListener(){}}},
+    storage:{session:{async set(value){Object.assign(saved,structuredClone(value));},async get(key){return key===null?structuredClone(saved):{[key]:saved[key]};},async remove(key){delete saved[key];}}},
+    tabs:{async sendMessage(id,message){messages.push({id,message});if(message.type==='comic:reader:prepare')return {frame:frame(current),book_ref};return {ok:true};}},
+    scripting:{async executeScript(request){
+      if(request.files){if(request.files.includes('reader-content.js'))assert.ok(request.files.includes('floating-panel.js')&&request.files.indexOf('floating-panel.js')<request.files.indexOf('reader-content.js'),'Load shared controls before automatic reader');return [];}
+      if(request.args){const input=request.args[0];if(input.include_native)assert.equal(input.anchor_position,current);const positions=Array.from({length:input.count+1},(_,i)=>input.position+i*2);
+        return [{result:{book_ref,positions,frames:positions.filter(p=>p===input.position||!input.known_positions?.includes(p)).map(p=>{const value=frame(p);if(!input.include_native)delete value.native_source;return value;}),native:{ready:true,...(nativeSources?{native_pages:true}:{})}}}];}
+      return [{result:{frame:frame(current),book_ref}}];
+    }}};
+  const factory=new Function('chrome','fetch','createImageBitmap','btoa','setTimeout','rgbDifference','sample','ReadAheadQueue','crypto',source+'\nreturn {startAhead,ahead,retargetAhead,restoreAhead,stopAhead,releaseGpu,running,currentStableFrame};');
+  const api=factory(chrome,fetch,async blob=>({tag:blob.tag,width:2560,height:1239,close(){}}),value=>Buffer.from(value,'binary').toString('base64'),setTimeout,rgbDifference,(bitmap,w=160,h=96)=>pixels(bitmap.tag,w,h),ReadAheadQueue,{randomUUID:()=> 'run'});
+  return {api,calls,messages,saved,frame,set current(value){current=value;},get state(){return api.ahead.get(7);},blockJob(){let release;const promise=new Promise(resolve=>{release=resolve;});blocked={promise};return release;}};
+}
+const options={book_ref,prefetch_count:2,mode:'standard',ocr_model:'nar',translator:'gemini',model:'gemini-test',catalogue_id:'catalogue-a',catalogue_epoch:'epoch-a'};
+
+test('native source atlases travel with foreground and future jobs but never enter session storage',async()=>{
+  const h=harness({}, {nativeSources:true});await h.api.startAhead(tab,options);
+  const uploads=h.calls.filter(c=>c.path==='/api/jobs'||c.path.endsWith('/pages'));
+  assert.equal(uploads.length,3);
+  assert.deepEqual(uploads.map(c=>c.data.native_source.image),['native-private-page-1','native-private-page-3','native-private-page-5']);
+  assert.ok(h.state.queue.frames.every(f=>!f.native_source));
+  assert.ok(!JSON.stringify(h.saved).includes('native-private'));
+});
+
+test('automatic reading fetches sparse overlays for current and prefetched pages',async()=>{
+  const h=harness({}, {sparseOverlay:true});await h.api.startAhead(tab,options);
+  const current=await h.state.queue.view({page_id:'1',sample:h.frame(1).sample});
+  assert.ok(current.image);
+  h.current=3;await h.state.queue.start();
+  const next=await h.state.queue.view({page_id:'3',sample:h.frame(3).sample});
+  assert.ok(next.image);
+  assert.ok(h.calls.some(c=>c.path==='/overlay/1'));
+  assert.ok(h.calls.some(c=>c.path==='/overlay/3'));
+  assert.ok(!h.calls.some(c=>c.path.startsWith('/image/')));
+});
+
+test('worker restoration reacquires sparse overlays and retains page-surface metadata',async()=>{
+  const h=harness({}, {sparseOverlay:true,nativeSources:true});await h.api.startAhead(tab,options);
+  h.api.ahead.clear();const restored=await h.api.restoreAhead(tab);
+  const shown=await restored.queue.view({page_id:'1',sample:h.frame(1).sample});
+  assert.deepEqual(shown.surface_regions,h.frame(1).surface_regions);
+  assert.ok(h.calls.filter(c=>c.path==='/overlay/1').length>=2);
+  assert.ok(!h.calls.some(c=>c.path.startsWith('/image/')));
+  assert.ok(!JSON.stringify(h.saved).includes('native-private'));
+});
+
+test('background wiring automatically refills after a page turn and reuses previous jobs',async()=>{
+  const h=harness();await h.api.startAhead(tab,options);const queue=h.state.queue;
+  h.current=3;await queue.view({page_id:'3',sample:h.frame(3).sample});await queue.refilling;await queue.start();
+  assert.deepEqual(queue.windowPositions,[3,5,7]);
+  assert.equal(h.calls.filter(c=>c.path==='/api/jobs').length,1);
+  assert.deepEqual(h.calls.filter(c=>c.path.endsWith('/pages')).map(c=>c.data.page_id),['3','5','7']);
+  assert.equal(h.calls.find(c=>c.path==='/api/jobs').data.catalogue_id,'catalogue-a');
+  assert.equal(h.calls.find(c=>c.path==='/api/prefetch').data.catalogue_epoch,'epoch-a');
+  assert.equal(h.calls.find(c=>c.path==='/api/prefetch').data.gpu_epoch,4);
+  assert.equal(h.calls.find(c=>c.path==='/api/jobs').data.ocr_model,'nar');
+  assert.equal(h.calls.find(c=>c.path==='/api/prefetch').data.ocr_model,'nar');
+  assert.equal(h.calls.find(c=>c.path==='/api/jobs').data.page_identity.pages[0].index,1);
+  assert.deepEqual(h.calls.filter(c=>c.path.endsWith('/pages')).map(c=>c.data.page_identity.pages[0].index),[3,5,7]);
+});
+
+test('manual whole-page BookWalker capture obtains the same identity; selected crops do not',async()=>{
+  const h=harness(),ticket={book_context:{ref:book_ref}};
+  assert.equal(await h.api.currentStableFrame(tab,ticket,true),null);
+  const current=await h.api.currentStableFrame(tab,ticket,false);
+  assert.deepEqual(current.page_identity,h.frame(1).page_identity);
+  assert.equal(current.rect.width,1280);
+});
+
+test('rolling pretranslation snapshots paid choices and preserves them through worker restoration',async()=>{
+  const h=harness(),selected={...options,prefetch_count:5,gemini_cache:'explicit',gemini_tier:'priority',prefetch_parallelism:5,memory_tokens:24000};
+  await h.api.startAhead(tab,selected);h.api.ahead.clear();await h.api.restoreAhead(tab);
+  h.current=3;await h.state.queue.view({page_id:'3',sample:h.frame(3).sample});await h.state.queue.refilling;await h.state.queue.start();
+  const current=h.calls.find(c=>c.path==='/api/jobs').data,branch=h.calls.find(c=>c.path==='/api/prefetch').data;
+  for(const data of [current,branch]){assert.equal(data.gemini_cache,'explicit');assert.equal(data.gemini_tier,'priority');assert.equal(data.prefetch_parallelism,5);assert.equal(data.memory_tokens,24000);}
+  assert.equal(h.state.options.gemini_cache,'explicit');assert.equal(h.state.options.gemini_tier,'priority');
+  assert.equal(h.state.payload.prefetch_parallelism,5);assert.equal(h.state.options.prefetch_count,5);
+  assert.equal(h.state.payload.memory_tokens,24000);assert.equal(h.state.options.memory_tokens,24000);
+});
+
+test('a far jump automatically replaces the old branch and prioritizes the actual current screen',async()=>{
+  const h=harness();await h.api.startAhead(tab,options);h.current=41;
+  const message={page_id:'41',frame_hash:'hash-41'};
+  await h.api.retargetAhead(tab,h.state,message);h.state.captureCandidate.at=0;
+  await h.api.retargetAhead(tab,h.state,message);await h.state.queue.start();
+  assert.deepEqual(h.state.queue.windowPositions,[41,43,45]);
+  assert.equal(h.calls.filter(c=>c.path==='/api/jobs').length,2);
+  assert.ok(h.calls.some(c=>c.path==='/api/prefetch/branch-1/cancel'));
+  assert.ok(!h.calls.some(c=>c.data?.page_id&&Number(c.data.page_id)>5&&Number(c.data.page_id)<41));
+});
+
+test('MV3 restoration keeps only metadata in session RAM and resumes without retranslating completed pages',async()=>{
+  const h=harness();await h.api.startAhead(tab,options);
+  h.current=3;await h.state.queue.view({page_id:'3',sample:h.frame(3).sample});await h.state.queue.refilling;await h.state.queue.start();
+  const before=h.calls.filter(c=>c.path==='/api/jobs'||c.path.endsWith('/pages')).length;
+  assert.ok(h.saved['comicAhead-7']);assert.ok(!JSON.stringify(h.saved).includes('data:image'));
+  h.api.ahead.clear();const restored=await h.api.restoreAhead(tab);
+  assert.equal(restored.queue.session,'branch-1');
+  const shown=await restored.queue.view({page_id:'3',sample:h.frame(3).sample});assert.ok(shown.image);
+  await restored.queue.refilling;await restored.queue.start();
+  assert.equal(h.calls.filter(c=>c.path==='/api/jobs'||c.path.endsWith('/pages')).length,before);
+});
+
+test('stopping while a suspended worker is restoring prevents it from restarting translation',async()=>{
+  const h=harness();await h.api.startAhead(tab,options);h.api.ahead.clear();
+  const release=h.blockJob(),restoring=h.api.restoreAhead(tab);
+  for(let i=0;i<8&&!h.state;i++)await Promise.resolve();
+  await h.api.stopAhead(7);release();assert.equal(await restoring,null);
+  assert.equal(h.api.ahead.has(7),false);assert.equal(h.saved['comicAhead-7'],undefined);
+});
+
+test('GPU release stops every tab, removes suspended snapshots and pauses backend once',async()=>{
+  const h=harness();await h.api.startAhead(tab,options);const queue=h.state.queue;
+  h.saved['comicAhead-11']={version:2};h.api.running.add(9);
+  const first=h.api.releaseGpu(),second=h.api.releaseGpu();assert.equal(first,second);
+  assert.equal((await first).state,'releasing');
+  assert.equal(queue.canceled,true);assert.equal(h.api.ahead.size,0);
+  assert.equal(h.saved['comicAhead-7'],undefined);assert.equal(h.saved['comicAhead-11'],undefined);
+  assert.equal(h.calls.filter(c=>c.path==='/api/gpu/release').length,1);
+  assert.ok(h.messages.some(m=>m.id===9&&m.message.type==='comic:clear'));
+  assert.ok(h.messages.some(m=>m.id===11&&m.message.type==='comic:reader:clear'));
+});
+
+test('GPU release invalidates a restoration before its first awaited metadata read returns',async()=>{
+  const h=harness();await h.api.startAhead(tab,options);h.api.ahead.clear();
+  const restoring=h.api.restoreAhead(tab),stopping=h.api.releaseGpu();
+  assert.equal(await restoring,null);await stopping;
+  assert.equal(h.api.ahead.size,0);assert.equal(h.saved['comicAhead-7'],undefined);
+});
+
+
+test('Vertex rolling jobs and worker snapshots keep connection fields without OAuth credentials',async()=>{
+  const h=harness({gemini_backend:'vertex',vertex_project:'test-project',vertex_location:'global',gemini_ready:true,has_gemini_key:false,token:'private-token'});
+  await h.api.startAhead(tab,options);h.api.ahead.clear();await h.api.restoreAhead(tab);
+  for(const call of h.calls.filter(c=>c.path==='/api/jobs'||c.path==='/api/prefetch')){
+    assert.equal(call.data.gemini_backend,'vertex');assert.equal(call.data.vertex_project,'test-project');assert.equal(call.data.vertex_location,'global');
+  }
+  assert.equal(h.state.payload.gemini_backend,'vertex');assert.ok(!JSON.stringify(h.saved).includes('private-token'));
+});

@@ -12,6 +12,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import unicodedata
 
 import numpy as np
 from PIL import Image
@@ -128,7 +129,7 @@ def render(pixels, blocks):
 
 @contextmanager
 def _vertical_dash_placement():
-    """Correct dash orientation inside the isolated Qt worker, without editing upstream."""
+    """Correct vertical punctuation inside Qt without changing upstream files."""
     from app.ui.canvas.text.metrics import GlyphPlacement, PlacementRule
     from .rendering import VERTICAL_DASHES
 
@@ -136,8 +137,10 @@ def _vertical_dash_placement():
     original = GlyphPlacement.get_rule
 
     def rule(cls, char):
-        if char in VERTICAL_DASHES:
+        if char in VERTICAL_DASHES or char in "…⋯‥":
             return PlacementRule.ROTATE_CENTERED, False, False
+        if char in "︙︰⋮︱︲│┃":
+            return PlacementRule.UPRIGHT_CENTERED, False, False
         return original(char)
 
     GlyphPlacement.get_rule = classmethod(rule)
@@ -175,27 +178,89 @@ def render_qt(pixels, blocks):
     # This pinned Qt vertical layout indexes UTF-16 offsets as Python character
     # offsets, and crashes on supplementary-plane characters. Keep those blocks
     # in our existing renderer rather than dropping or substituting characters.
-    fallback = [b for b in blocks if b.get("orientation") == "vertical" and
-                any(ord(c) > 0xffff for c in b.get("translation", "")) and not b.get("preserve_original")]
-    upstream_blocks = text_blocks([b for b in blocks if b not in fallback])
-    RenderMixin._store_page_text_items(context, 0, "memory", upstream_blocks, pixels.shape)
+    from .reader_layout import small_text_block, SMALL_TEXT_BOUNDS, TEXTURED_TEXT_BOUNDS
+    from .rendering import vertical_punctuation, qt_vertical_text
+    from .fonts import coverage
+    supported = coverage(str(default_font()))
+    def missing_glyph(block):
+        text=block.get("translation","")
+        if block.get("orientation")=="vertical":text+=qt_vertical_text(text)
+        return any(not c.isspace() and unicodedata.category(c) not in {"Cf","Mn","Me"} and ord(c) not in supported
+                   for c in text)
+    active = [b for b in blocks if b.get("translation", "").strip() and not b.get("preserve_original")]
+    fallback = [b for b in active if small_text_block(b) or vertical_punctuation(b.get("translation","")) or missing_glyph(b) or b.get("orientation") == "vertical" and
+                any(ord(c) > 0xffff for c in b.get("translation", ""))]
+    # Keep the pinned Qt engine for regular text, with native-resolution font
+    # limits. Tiny blocks use our bounded renderer rather than Qt's fixed
+    # minimum point size and whole-balloon expansion.
+    items = []
+    for block in active:
+        if block in fallback:
+            continue
+        scale = max(1, float(block.get("render_scale", 1)))
+        settings.max_font_size = max(40, round(40*scale))
+        settings.outline_width = str(scale)
+        adapted = dict(block)
+        if block.get("layout_region_policy") == TEXTURED_TEXT_BOUNDS or block.get("layout_bbox"):
+            adapted.update(bbox=block.get("layout_bbox",block["bbox"]),bubble_bbox=None,**{"class":"text_free"})
+        if block.get("orientation") == "vertical":
+            adapted["translation"] = qt_vertical_text(block["translation"])
+        upstream = text_blocks([adapted])
+        RenderMixin._store_page_text_items(context, 0, "memory", upstream, pixels.shape)
+        area = list(map(float, upstream[0].xyxy))
+        if not state["viewer_state"]["text_items_state"]:
+            fallback.append(block)
+            continue
+        for item in state["viewer_state"]["text_items_state"]:
+            if item["width"] > area[2]-area[0]+.01 or item["height"] > area[3]-area[1]+.01:
+                fallback.append(block)
+                continue
+            items.append(dict(item, reader_id=block["id"], reader_bbox=area, reader_text=block["translation"]))
+    state.setdefault("viewer_state", {})["text_items_state"] = items
     exporter = ImageSaveRenderer(np.ascontiguousarray(pixels))
     exporter.add_state_to_image(state["viewer_state"])
-    result = exporter.render_to_image()
-    # The authentic exporter resamples its whole scene at 2x, including artwork.
+    # Supersample text alone. The original exporter also resamples the full
+    # artwork, which would undo the reader's native-pixel preservation.
+    result = _qt_text_composite(exporter, pixels)
     for block in blocks:
         if block.get("preserve_original") or not block.get("translation", "").strip():
             x1, y1, x2, y2 = block["bbox"]
             result[y1:y2, x1:x2] = pixels[y1:y2, x1:x2]
-    metadata = [dict(font_size=item["font_size"], text=item["text"], position=item["position"],
-                     width=item["width"], height=item["height"], vertical=item["vertical"], renderer="comic-translate-qt")
+    metadata = [dict(id=item["reader_id"], font_size=item["font_size"], font_unit="pt", text=item["reader_text"], display_text=item["text"], position=item["position"],
+                     render_bbox=item["reader_bbox"], region_method="comic-translate-render-area",overflow=False,clipped=False,
+                     width=item["width"], height=item["height"], vertical=item["vertical"], direction="vertical-rtl" if item["vertical"] else "horizontal", renderer="comic-translate-qt")
                 for item in state["viewer_state"]["text_items_state"]]
     if fallback:
         from .rendering import render as render_fallback
-        rendered, details = render_fallback(result, fallback, default_font())
+        bounded = [dict(b, layout_region_policy=SMALL_TEXT_BOUNDS) if small_text_block(b) else b for b in fallback]
+        rendered, details = render_fallback(result, bounded, default_font())
         result = np.asarray(rendered)
-        metadata.extend(dict(item, text=block["translation"], renderer="reader-unicode-fallback")
+        metadata.extend(dict(item, text=block["translation"], renderer="reader-small-text-fallback" if small_text_block(block) else
+                             "reader-symbol-fallback" if vertical_punctuation(block.get("translation","")) else
+                             "reader-unicode-fallback" if any(ord(c)>0xffff for c in block.get("translation","")) else
+                             "reader-font-fallback" if missing_glyph(block) else "reader-fit-fallback")
                         for item, block in zip(details, fallback))
     exporter.scene.clear()
     application.processEvents()
     return result, metadata
+
+
+def _qt_text_composite(exporter, pixels):
+    """Render transparent Qt text at 2x, then composite over untouched RGB."""
+    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QImage, QPainter
+    height, width = pixels.shape[:2]
+    exporter.pixmap_item.setVisible(False)
+    layer = QImage(width*2, height*2, QImage.Format.Format_ARGB32_Premultiplied)
+    layer.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(layer)
+    try:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        exporter.scene.render(painter,QRectF(0,0,width*2,height*2),QRectF(0,0,width,height))
+    finally:
+        painter.end()
+    layer = layer.scaled(width,height,Qt.AspectRatioMode.IgnoreAspectRatio,Qt.TransformationMode.SmoothTransformation)
+    layer = layer.convertToFormat(QImage.Format.Format_RGBA8888)
+    array = np.asarray(layer.bits()).reshape(height,layer.bytesPerLine())[:, :width*4].reshape(height,width,4).copy()
+    return np.asarray(Image.alpha_composite(Image.fromarray(pixels).convert("RGBA"),Image.fromarray(array)).convert("RGB")).copy()

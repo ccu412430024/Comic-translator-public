@@ -14,3 +14,4 @@ opencv-python-headless==4.13.0.92
 PyJWT==2.10.1
 keyring==25.7.0
 msgpack==1.1.2
+six==1.17.0

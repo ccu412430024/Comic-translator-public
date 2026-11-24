@@ -40,7 +40,7 @@ export class ReadAheadQueue{
       const removable=this.frames.filter(f=>f.position!==this.current&&!this.windowPositions.includes(f.position)&&(f.activated||f.historical||!f.job));
       removable.sort((a,b)=>Math.abs(b.position-this.current)-Math.abs(a.position-this.current));
       const drop=removable[0];if(!drop)break;
-      this.frames.splice(this.frames.indexOf(drop),1);delete drop.image;delete drop.translated;
+      this.frames.splice(this.frames.indexOf(drop),1);delete drop.image;delete drop.native_source;delete drop.translated;
     }
   }
   start(){
@@ -88,7 +88,8 @@ export class ReadAheadQueue{
     }
     if(this.canceled||this.error)return;
     frame.session=frame.foreground?"":this.session;
-    frame.job=await this.api(frame.foreground?"/api/jobs":`/api/prefetch/${this.session}/pages`,frame.foreground?{...this.options,image:frame.image,page_identity:frame.page_identity}:{image:frame.image,page_id:String(frame.position),page_identity:frame.page_identity});
+    frame.job=await this.api(frame.foreground?"/api/jobs":`/api/prefetch/${this.session}/pages`,frame.foreground?{...this.options,image:frame.image,native_source:frame.native_source,page_identity:frame.page_identity}:{image:frame.image,native_source:frame.native_source,page_id:String(frame.position),page_identity:frame.page_identity});
+    delete frame.native_source;
     if(this.canceled||this.error)await this.api(`/api/jobs/${frame.job.id}/cancel`,{}).catch(()=>{});
     this.onUpdate();
   }
@@ -135,7 +136,7 @@ export class ReadAheadQueue{
     if(!frame.foreground&&!frame.historical&&!frame.activated){
       if(this.frames.some(prior=>prior.session===frame.session&&prior.position<frame.position&&!prior.translated)){
         return {text:this.status()+"本頁譯圖已就緒，等待前頁記憶處理完成。",job_id:frame.job.id,
-          ...(shown===frame.job.id?{}:{image:frame.translated}),metrics:frame.job.metrics};
+          ...(shown===frame.job.id?{}:{image:frame.translated}),metrics:frame.job.metrics,surface_regions:frame.surface_regions};
       }
       frame.activating=frame.activating||this.api(`/api/prefetch/${frame.session}/activate`,{book_ref:this.book_ref,page_id}).then(()=>{
         for(const prior of this.frames)if(prior.session===frame.session&&prior.position<=frame.position)prior.activated=true;
@@ -146,12 +147,12 @@ export class ReadAheadQueue{
     this.prune();this.requestRefill();this.start();
     const note=this.error?" · 後續自動翻譯已停止："+this.error:this.refillError?" · 預讀稍後重試："+this.refillError:"";
     const acceleration=globalThis.ComicGeminiStatus?.format(frame.job.metrics)||"";
-    return {text:this.status()+"已套用本頁譯圖"+(acceleration?" · "+acceleration:"")+note,job_id:frame.job.id,...(shown===frame.job.id?{}:{image:frame.translated}),metrics:frame.job.metrics};
+    return {text:this.status()+"已套用本頁譯圖"+(acceleration?" · "+acceleration:"")+note,job_id:frame.job.id,...(shown===frame.job.id?{}:{image:frame.translated}),metrics:frame.job.metrics,surface_regions:frame.surface_regions};
   }
   history(){return this.frames.filter(f=>f.translated&&f.activated).map(f=>({...f}));}
   snapshot(){
     return {origin:this.origin,current:this.current,session:this.session,windowPositions:this.windowPositions,lookAhead:this.lookAhead,error:this.error,
-      frames:this.frames.map(f=>{const {image,translated,activating,...metadata}=f;return metadata;})};
+      frames:this.frames.map(f=>{const {image,native_source,translated,activating,...metadata}=f;return metadata;})};
   }
   restore(snapshot,frames){
     Object.assign(this,{origin:snapshot.origin,current:snapshot.current,session:snapshot.session,windowPositions:snapshot.windowPositions,lookAhead:snapshot.lookAhead,error:snapshot.error||"",frames,lastRefilled:null});
@@ -161,6 +162,6 @@ export class ReadAheadQueue{
     this.canceled=true;
     await Promise.allSettled(this.frames.filter(f=>f.job&&["queued","running"].includes(f.job.state)).map(f=>this.api(`/api/jobs/${f.job.id}/cancel`,{})));
     if(this.session)await this.api(`/api/prefetch/${this.session}/cancel`,{}).catch(()=>{});
-    for(const frame of this.frames){delete frame.image;delete frame.translated;}
+    for(const frame of this.frames){delete frame.image;delete frame.native_source;delete frame.translated;}
   }
 }

@@ -13,6 +13,7 @@ import unicodedata
 from .memory_budget import MEMORY_TOKEN_BUDGET, bounded_context
 from .page_identity import page_key as stable_page_key, source_page, split_page
 from .reader_chronology import ChapterOrder, remember_order
+from .reader_platforms import chapter_ref
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -254,7 +255,7 @@ class WorkMemory:
             if work["epoch"] != selection["epoch"]:
                 raise ValueError("作品記憶已變更，請重新翻譯")
             chronology=None
-            if identity and identity["book_ref"].startswith("pixiv:episode:"):
+            if identity and chapter_ref(identity["book_ref"]):
                 with self.transaction() as db:remember_order(db,work["id"],identity)
                 chronology=ChapterOrder(self.db.execute("SELECT * FROM reader_chapters WHERE work_id=?",(work["id"],)).fetchall(),identity["book_ref"])
             keys = [stable_page_key(identity,p["index"]) for p in identity["pages"]] if identity else [page]

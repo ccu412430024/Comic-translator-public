@@ -29,13 +29,7 @@ class ReaderUpgrades:
         self.sam_cache = OrderedDict()
         self.last_cleaning = {}
 
-    def mask(self, pixels, blocks, preset, engine, page_key):
-        self.last_mask = dict(provider="CPU-rules", cached=False)
-        active = [b for b in blocks if b.get("translation", "").strip() and not b.get("preserve_original")]
-        if not active:
-            return np.zeros(pixels.shape[:2], np.uint8)
-        if preset == "standard":
-            return engine.make_mask(pixels, active)
+    def text_probability(self, pixels, page_key):
         if page_key not in self.probabilities:
             self.ctd = self.ctd or ComicTextMask()
             probability, details = self.ctd.predict(pixels)
@@ -45,8 +39,16 @@ class ReaderUpgrades:
             cached = False
         else:
             cached = True
-        self.last_mask = dict(self.probability_metrics.get(page_key, {}), cached=cached)
-        probability = self.probabilities[page_key]
+        return self.probabilities[page_key], dict(self.probability_metrics.get(page_key, {}), cached=cached)
+
+    def mask(self, pixels, blocks, preset, engine, page_key):
+        self.last_mask = dict(provider="CPU-rules", cached=False)
+        active = [b for b in blocks if b.get("translation", "").strip() and not b.get("preserve_original")]
+        if not active:
+            return np.zeros(pixels.shape[:2], np.uint8)
+        if preset == "standard":
+            return engine.make_mask(pixels, active)
+        probability, self.last_mask = self.text_probability(pixels, page_key)
         hybrid = preset.startswith("hybrid")
         mask = restrict_text_mask(probability, blocks, threshold=.15 if hybrid else .3, dilation=7 if hybrid else 3)
         if hybrid:

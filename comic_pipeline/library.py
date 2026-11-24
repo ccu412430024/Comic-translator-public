@@ -7,7 +7,7 @@ import time
 from .work_memory import grounded_delta, normalized, packed
 from .page_identity import source_page
 from .memory_budget import MEMORY_TOKEN_BUDGET, MEMORY_TOKEN_CHOICES, SPLIT_CACHE_POLICY
-from .reader_platforms import catalogue_ref, platform_id, PLATFORMS
+from .reader_platforms import catalogue_ref, platform_id, PLATFORMS, chapter_ref
 
 
 class Conflict(ValueError):
@@ -179,7 +179,7 @@ class WorkLibrary:
 
     def _page_source(self, identifier, key):
         source=source_page(key)
-        if source and source["book_ref"].startswith("pixiv:episode:"):
+        if source and chapter_ref(source["book_ref"]):
             chapter=self.memory.db.execute("SELECT numbering_title,sub_title FROM reader_chapters WHERE work_id=? AND chapter_ref=?",(identifier,source["book_ref"])).fetchone()
             if chapter and any(chapter):
                 source.update(chapter_title=" ".join(value for value in chapter if value),

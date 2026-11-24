@@ -203,9 +203,15 @@ class ReaderHTTPTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(headers["Content-Type"], "image/png")
         self.assertEqual(Image.open(io.BytesIO(image)).size, (32, 48))
+        status,headers,overlay=self.request("GET",f"/api/jobs/{identifier}/overlay")
+        self.assertEqual(status,200)
+        sparse=Image.open(io.BytesIO(overlay))
+        self.assertEqual(sparse.mode,"RGBA")
+        self.assertIsNone(sparse.getbbox())
         _, _, archive = self.request("GET", "/download/extension.zip")
         with zipfile.ZipFile(io.BytesIO(archive)) as opened:
             self.assertIn("comic-translator/popup.html", opened.namelist())
+            self.assertIn("comic-translator/floating-panel.js", opened.namelist())
             self.assertIn("comic-translator/readers/registry.js", opened.namelist())
             self.assertIn("comic-translator/readers/pixiv-native.js", opened.namelist())
             manifest = json.loads(opened.read("comic-translator/manifest.json"))
@@ -228,13 +234,28 @@ class ReaderHTTPTests(unittest.TestCase):
                 for path in ["/demo/right.png", "/demo/left.png"]:
                     self.assertEqual(self.request("GET", path)[0], 404)
                 for path in ["/demo/synthetic-01.png", "/demo/synthetic-02.png"]:
+                    self.assertEqual(self.request("GET", path)[0], 404)
+                self.assertEqual(self.request("GET", "/test/translated.png")[0], 404)
+                self.server.test_harness = True
+                for path in ["/demo/synthetic-01.png", "/demo/synthetic-02.png"]:
                     status, headers, body = self.request("GET", path)
                     self.assertEqual(status, 200)
                     self.assertEqual(headers["Content-Type"], "image/png")
                     self.assertEqual(body, public)
-                self.assertEqual(self.request("GET", "/test/translated.png")[0], 404)
-                self.server.test_harness = True
                 self.assertEqual(self.request("GET", "/test/translated.png")[2], public)
+
+    def test_settings_home_is_a_setup_guide_without_image_translation_controls(self):
+        status, _, body = self.request("GET", "/")
+        self.assertEqual(status, 200)
+        html = body.decode("utf-8")
+        for text in ["Google AI Studio", "Vertex AI", "gcloud auth application-default login", 'id="settings-form"']:
+            self.assertIn(text, html)
+        for text in ['src="/demo/', 'id="page"', 'id="files"', 'id="translate"']:
+            self.assertNotIn(text, html)
+        for path, content_type in [("/ui-help.js", "text/javascript"), ("/ui-help.css", "text/css")]:
+            status, headers, _ = self.request("GET", path)
+            self.assertEqual(status, 200)
+            self.assertTrue(headers["Content-Type"].startswith(content_type))
 
     def test_work_research_export_segments_and_sources_keep_origin_boundaries(self):
         import time

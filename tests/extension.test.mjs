@@ -18,10 +18,10 @@ test('screenshot comparison ignores alpha and detects changed artwork',()=>{
   assert.equal(meanDifference([0,0,0,255],[255,255,255,255]),255);
 });
 
-function harness({changed=false,stale=false,inactive=false,captureError=false,captureWait=null,onCapture=()=>{},connection={}}={}){
+function harness({changed=false,stale=false,inactive=false,captureError=false,captureWait=null,onCapture=()=>{},connection={},sparseOverlay=false}={}){
   const messages=[],requests=[],payloads=[];let captures=0;
   const chrome={runtime:{id:'test',onMessage:{addListener(){}}},storage:{session:{async set(){},async get(){return {};},async remove(){}}},
-    scripting:{async executeScript(){}},tabs:{async query(){return [{id:inactive?8:7}];},
+    scripting:{async executeScript({files=[]}){if(files.includes('content.js'))assert.ok(files.includes('floating-panel.js')&&files.indexOf('floating-panel.js')<files.indexOf('content.js'),'Load shared controls before manual overlay');}},tabs:{async query(){return [{id:inactive?8:7}];},
       async captureVisibleTab(){onCapture();if(captureWait)await captureWait;if(captureError)throw new Error('capture unavailable');captures++;return 'data:image/png;base64,'+(changed&&captures>1?'CHANGED':'ORIGINAL');},
       async sendMessage(id,message){messages.push(message);if(message.type==='comic:prepare')return {token:1,viewport:{width:100,height:100},rect:{x:0,y:0,width:100,height:100}};return {current:!stale};}}};
   const png={async arrayBuffer(){return new Uint8Array([1,2,3]).buffer;}};
@@ -29,8 +29,8 @@ function harness({changed=false,stale=false,inactive=false,captureError=false,ca
     requests.push(url);
     if(url.startsWith('data:'))return {async blob(){return {tag:url.endsWith('CHANGED')?255:0};}};
     if(url.endsWith('/api/settings'))return {ok:true,async json(){return {has_gemini_key:true,model:'gemini-3.5-flash-lite',gpu_epoch:7,...connection};}};
-    if(url.endsWith('/api/jobs')){payloads.push(JSON.parse(options.body));return {ok:true,async json(){return {id:'job',state:'done',image_url:'/image',metrics:{}};}};}
-    if(url.endsWith('/image'))return {ok:true,async blob(){return png;}};
+    if(url.endsWith('/api/jobs')){payloads.push(JSON.parse(options.body));return {ok:true,async json(){return {id:'job',state:'done',image_url:'/image',...(sparseOverlay?{overlay_url:'/overlay'}:{}),metrics:{}};}};}
+    if(url.endsWith('/image')||url.endsWith('/overlay'))return {ok:true,async blob(){return png;}};
     return {ok:true,async json(){return {};}};
   };
   class Canvas{
@@ -71,6 +71,15 @@ test('successful browser capture returns the translated overlay',async()=>{
   const h=harness();await h.api.run({id:7,windowId:1},{mode:'paddle',translator:'gemini'});
   assert.equal(h.captures,2);
   assert.equal(h.messages.filter(m=>m.type==='comic:result').length,1);
+});
+
+test('manual display prefers transparent edits and keeps flat images available as a fallback',async()=>{
+  const h=harness({sparseOverlay:true});await h.api.run({id:7,windowId:1},{mode:'standard',translator:'google-web'});
+  assert.ok(h.requests.includes('http://127.0.0.1:8765/overlay'));
+  assert.ok(!h.requests.includes('http://127.0.0.1:8765/image'));
+  assert.ok(h.messages.some(m=>m.type==='comic:result'));
+  const older=harness();await older.api.run({id:7,windowId:1},{mode:'standard',translator:'google-web'});
+  assert.ok(older.requests.includes('http://127.0.0.1:8765/image'));
 });
 
 test('GPU release cancels a screenshot still being captured before it can upload a job',async()=>{

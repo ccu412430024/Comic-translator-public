@@ -8,10 +8,11 @@ import "./local-service.js";
 import "./readers/registry.js";
 import "./readers/bookwalker.js";
 import "./readers/pixiv.js";
-const platformFiles=["readers/registry.js","readers/bookwalker.js","readers/pixiv.js"];
+import "./readers/ichicomi.js";
+const platformFiles=["readers/registry.js","readers/bookwalker.js","readers/pixiv.js","readers/ichicomi.js"];
 async function installReader(tabId,url,watch=false){
   const adapter=globalThis.ComicReaders.match(url);if(!adapter)throw new Error("此平台尚未支援自動預翻譯。");
-  await chrome.scripting.executeScript({target:{tabId},files:[...platformFiles,"book-context.js",...adapter.readerFiles,"reader-runtime.js",...(watch?["reader-content.js"]:[])]});
+  await chrome.scripting.executeScript({target:{tabId},files:[...platformFiles,"book-context.js",...adapter.readerFiles,"reader-runtime.js",...(watch?["native-layer.js","floating-panel.js","reader-content.js"]:[])]});
   return adapter;
 }
 const localService=globalThis.ComicLocalService?.create({runtime:chrome.runtime,fetch});
@@ -103,7 +104,7 @@ async function restoreAhead(tab){
         const frame={...entry};
         if(frame.job){try{
           frame.job=await api(`/api/jobs/${frame.job.id}`);
-          if(frame.job.state==="done"){const response=await fetch(SERVER+frame.job.image_url);if(!response.ok)throw new Error();frame.translated=await toDataUrl(await response.blob());}
+          if(frame.job.state==="done"){const response=await fetch(SERVER+(frame.job.overlay_url||frame.job.image_url));if(!response.ok)throw new Error();frame.translated=await toDataUrl(await response.blob());}
           else if(!["queued","running"].includes(frame.job.state))throw new Error();
         }catch{if(!frame.activated)missingUnread=true;continue;}}
         frames.push(frame);
@@ -124,7 +125,7 @@ async function nativeFrames(tabId,book,frame,count,state,known_positions=[]){
   const descriptor=globalThis.ComicReaders.get(frame.adapter||state.adapter||"bookwalker");
   if(!descriptor)throw new Error("閱讀器適配尚未載入。");state.adapter=descriptor.id;
   await chrome.scripting.executeScript({target:{tabId},world:"MAIN",files:descriptor.nativeFiles});
-  const result=await chrome.scripting.executeScript({target:{tabId},world:"MAIN",args:[{book_ref:book,position:frame.position,count,width:frame.width,height:frame.height,background:frame.background,layout:frame.layout,known_positions,native_global:descriptor.nativeGlobal}],
+  const result=await chrome.scripting.executeScript({target:{tabId},world:"MAIN",args:[{book_ref:book,position:frame.position,count,width:frame.width,height:frame.height,background:frame.background,layout:frame.layout,known_positions,include_native:false,native_global:descriptor.nativeGlobal}],
     func:async input=>{const adapter=globalThis[input.native_global];try{return adapter?await adapter.prepare(input):{error:"此閱讀器版本尚未提供圖片處理介面。"};}catch(error){return {error:error.message,native:adapter?.status()};}}});
   const prepared=result[0]?.result;state.native=prepared?.native||null;
   if(prepared?.error)throw new Error(prepared.error);
@@ -138,7 +139,21 @@ async function nativeFrames(tabId,book,frame,count,state,known_positions=[]){
     if(difference>4.5){const error=new Error("閱讀器繪圖與目前畫面未能對應，已停止預翻譯。");error.calibration=state.calibration;error.comparison={current:frame.image,candidate:prepared.frames[0].image,source:prepared.frames[1]?.image||prepared.frames[0].image};throw error;}
     for(const item of prepared.frames){const bitmap=await createImageBitmap(await (await fetch(item.image)).blob());try{item.sample=Array.from(sample(bitmap,96,64));}finally{bitmap.close();}}
     const {resource_urls,...current}=frame;
-    prepared.frames[0]={...current,source_pages:prepared.frames[0].source_pages,page_identity:prepared.frames[0].page_identity};
+    prepared.frames[0]={...prepared.frames[0],...current,source_pages:prepared.frames[0].source_pages,page_identity:prepared.frames[0].page_identity,surface_regions:prepared.frames[0].surface_regions};
+    // Transfer one native atlas per message rather than six large PNGs in one
+    // executeScript result. Current-page source pixels already arrived in frame.
+    if(prepared.native?.native_pages){
+      for(const item of prepared.frames){
+        if(item.native_source)continue;
+        const part=await chrome.scripting.executeScript({target:{tabId},world:"MAIN",args:[{book_ref:book,position:item.position,anchor_position:frame.position,count:0,width:frame.width,height:frame.height,background:frame.background,layout:frame.layout,include_native:true,native_global:descriptor.nativeGlobal}],
+          func:async input=>{try{return await globalThis[input.native_global].prepare(input);}catch(error){return {error:error.message};}}});
+        const output=part[0]?.result;if(output?.error)throw new Error(output.error);
+        const actual=output?.frames?.[0],expected=[...item.source_pages].sort((a,b)=>a-b);
+        const samePages=pages=>Array.isArray(pages)&&JSON.stringify([...pages].sort((a,b)=>a-b))===JSON.stringify(expected);
+        if(output?.book_ref!==book||actual?.position!==item.position||!actual.native_source||!samePages(actual.source_pages)||!samePages(actual.native_source.pages?.map(p=>p.index)))throw new Error("原始頁圖未能對應目前章節。");
+        item.native_source=actual.native_source;
+      }
+    }
     prepared.positions=prepared.positions||prepared.frames.map(f=>f.position);
     return prepared;
   }finally{reference?.close();candidate?.close();}
@@ -166,7 +181,7 @@ function aheadQueue(tab,state,prepared,history=[]){
       return !state.canceled&&state.queue===queue?next:null;
     },
     onUpdate:()=>{if(state.queue===queue)reportAhead(state);},
-    image:async job=>{const response=await fetch(SERVER+job.image_url);if(!response.ok)throw new Error("預翻譯圖片已清除。");return toDataUrl(await response.blob());}});
+    image:async job=>{const response=await fetch(SERVER+(job.overlay_url||job.image_url));if(!response.ok)throw new Error("預翻譯圖片已清除。");return toDataUrl(await response.blob());}});
   queue.windowPositions=prepared.positions;return queue;
 }
 async function retargetAhead(tab,state,message){
@@ -198,6 +213,7 @@ async function startAhead(tab,options){
     if(state.canceled)return;
     const supportsPrefetch=settings.reader_prefetch===true||descriptor?.id==="bookwalker"&&settings.bookwalker_prefetch&&(settings.bookwalker_prefetch_version||1)>=2;
     if(!supportsPrefetch)throw new Error("請重新啟動本機服務以啟用持續自動預翻譯。");
+    if(descriptor?.id==="ichicomi"&&!settings.native_resolution?.platforms?.includes("ichicomi"))throw new Error("請重新啟動新版服務以啟用原始解析度補圖與排字。");
     if(descriptor?.id!=="bookwalker"&&!settings.reader_platforms?.includes(descriptor?.id))throw new Error("請更新本機服務以啟用此平台的自動預翻譯。");
     if((options.prefetch_parallelism||1)>(settings.prefetch_parallelism_max||1))throw new Error("請重新啟動新版本機服務以啟用同時預翻。");
     if(options.prefetch_count>(settings.prefetch_count_max||3))throw new Error("請重新啟動新版本機服務以啟用五畫面預翻。");
@@ -213,6 +229,7 @@ async function startAhead(tab,options){
     await notify(tab.id,{type:"comic:reader:watch",run_id:state.id});
     state.rebasing=true;
     const prepared=await nativeFrames(tab.id,ticket.book_ref,ticket.frame,options.prefetch_count,state);
+    if(prepared.native?.native_pages&&!settings.native_resolution?.platforms?.includes(descriptor.id))throw new Error("請重新啟動新版服務以啟用原始解析度補圖與排字。");
     if(state.canceled)return;
     state.queue=aheadQueue(tab,state,prepared);state.rebasing=false;
     await state.queue.start();
@@ -226,7 +243,7 @@ async function run(tab,options){
     const settings=await api("/api/settings");
     if(epoch!==controlEpoch)return;
     if(options.translator==="gemini"&&!(settings.gemini_ready??settings.has_gemini_key))throw new Error(globalThis.ComicGeminiConnection?.problem(settings)||"請先設定 Gemini API 連線。");
-    await chrome.scripting.executeScript({target:{tabId:tab.id},files:[...platformFiles,"book-context.js","page-state.js","gemini-status.js","content.js"]});
+    await chrome.scripting.executeScript({target:{tabId:tab.id},files:[...platformFiles,"book-context.js","page-state.js","gemini-status.js","native-layer.js","floating-panel.js","content.js"]});
     ticket=await chrome.tabs.sendMessage(tab.id,{type:"comic:prepare",select:options.select});
     if(!ticket||ticket.canceled)return;
     if(options.work_id&&options.book_ref&&(ticket.book_context?.reader_ref||ticket.book_context?.ref)&&options.book_ref!==(ticket.book_context.reader_ref||ticket.book_context.ref))throw new Error("書籍已變更，請重新開啟插件選擇作品記憶。");
@@ -235,13 +252,14 @@ async function run(tab,options){
     let source=null;
     try{source=await currentStableFrame(tab,ticket,options.select);}catch(error){if(/書籍已變更/.test(error.message))throw error;}
     if(source?.rect)ticket.rect=source.rect;else source=null;
+    if(source?.native_source&&!settings.native_resolution)throw new Error("請重新啟動新版服務以啟用原始解析度補圖與排字。");
     const screenshot=await capture(tab);
     const captured=await crop(screenshot,ticket.viewport,ticket.rect);
     const watchRect=ticket.watchRect||ticket.rect;
     const compared=await crop(screenshot,ticket.viewport,watchRect);
     const alive=await notify(tab.id,{type:"comic:status",token:ticket.token,text:"正在送往本機翻譯…"});
     if(!alive?.current||epoch!==controlEpoch)return;
-    job=await api("/api/jobs",{image:source?.image||await toDataUrl(captured.blob),page_identity:source?.page_identity,mode:options.mode,ocr_model:options.ocr_model||"base",translator:options.translator,model:options.translator==="gemini"?(options.model||settings.model):undefined,cleaning:options.cleaning||"standard",layout:options.layout||"contour",
+    job=await api("/api/jobs",{image:source?.image||await toDataUrl(captured.blob),native_source:source?.native_source,page_identity:source?.page_identity,mode:options.mode,ocr_model:options.ocr_model||"base",translator:options.translator,model:options.translator==="gemini"?(options.model||settings.model):undefined,cleaning:options.cleaning||"standard",layout:options.layout||"contour",
       work_id:options.translator==="gemini"?(options.work_id||""):"",segment_id:options.translator==="gemini"?(options.segment_id||""):"",force_translation:!!options.force_translation,catalogue_id:options.catalogue_id||"",catalogue_epoch:options.catalogue_epoch||"",gpu_epoch:settings.gpu_epoch||0,
       gemini_cache:options.translator==="gemini"?(options.gemini_cache||"off"):"off",gemini_tier:options.translator==="gemini"?(options.gemini_tier||"standard"):"standard",memory_tokens:options.memory_tokens??12000,...(options.translator==="gemini"?globalThis.ComicGeminiConnection?.payload(settings)||{}:{})});
     const deadline=Date.now()+1200000;
@@ -258,9 +276,9 @@ async function run(tab,options){
     if(!ready?.current)return;
     const now=await crop(await capture(tab),ticket.viewport,watchRect);
     if(meanDifference(compared.fingerprint,now.fingerprint)>1.5)throw new Error("漫畫畫面已改變，請在目前頁面重新翻譯");
-    const result=await fetch(SERVER+job.image_url);if(!result.ok)throw new Error("譯圖已清除，請重新翻譯");
+    const result=await fetch(SERVER+(job.overlay_url||job.image_url));if(!result.ok)throw new Error("譯圖已清除，請重新翻譯");
     const image=await toDataUrl(await result.blob());if(epoch!==controlEpoch)return;
-    await notify(tab.id,{type:"comic:result",token:ticket.token,rect:ticket.rect,image,metrics:job.metrics,
+    await notify(tab.id,{type:"comic:result",token:ticket.token,rect:ticket.rect,image,metrics:job.metrics,surfaces:source?.surfaces,surface_regions:source?.surface_regions,
       watch:{viewport:ticket.viewport,rect:watchRect,fingerprint:Array.from(compared.fingerprint)}});
   }catch(error){
     if(epoch!==controlEpoch)return;

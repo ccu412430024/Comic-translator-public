@@ -3,7 +3,7 @@ import numpy as np
 
 from .upstream import configure
 
-VERSION = "uniform-first-merged-lama-v3"
+VERSION = "uniform-first-merged-lama-v4"
 
 
 def repair_regions(mask, padding=80, max_side=768):
@@ -63,8 +63,10 @@ class LamaCleaner:
         if blocks and np.any(residual):
             from pipeline.inpainting import InpaintingHandler
             from .comic_original import text_blocks
+            from .bubble_cleanup import uniform_bubble_background
             self.handler = self.handler or InpaintingHandler(None)
-            working, residual, filled = self.handler._apply_fast_bubble_cleanup(working, residual, text_blocks(blocks))
+            uniform = [block for block in blocks if uniform_bubble_background(pixels, block)]
+            working, residual, filled = self.handler._apply_fast_bubble_cleanup(working, residual, text_blocks(uniform))
             protect(residual, blocks)
         regions, counts = repair_regions(residual)
         source = working.copy()

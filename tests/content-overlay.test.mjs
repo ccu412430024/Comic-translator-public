@@ -30,6 +30,8 @@ function harness({kind='IMG',tainted=false}={}){
   const context=vm.createContext({document,innerWidth:1200,innerHeight:800,scrollX:0,scrollY:0,location:{href:'https://reader.test/book'},
     window:{addEventListener(type,handler){windowEvents.set(type,handler);}},getComputedStyle(){return {display:'block',visibility:'visible',opacity:'1'};},
     CSSStyleSheet:class{replaceSync(){}},requestAnimationFrame(resolve){resolve();},Blob,Uint8Array,Uint8ClampedArray,
+    // Floating interactions are exercised with a real DOM in floating-panel.smoke.mjs.
+    ComicFloatingPanel:{create({root}){const label=new Element('p'),actions=new Element('div');root.append(label,actions);return {label,actions,status(value){label.textContent=value;},dispose(){label.remove();actions.remove();}};}},
     atob:value=>Buffer.from(value,'base64').toString('binary'),createImageBitmap:async()=>({width:300,height:400,close(){}}),
     setInterval(fn){intervals.set(++timer,fn);return timer;},clearInterval(id){intervals.delete(id);},
     setTimeout(fn){timers.set(++timer,fn);return timer;},clearTimeout(id){timers.delete(id);},

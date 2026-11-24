@@ -5,6 +5,7 @@ import math
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from .rendering import render, choose_region, contrast_style, VERTICAL_FORMS as FORMS
+from .rendering import cjk_content_ratio, vertical_tokens
 from .fonts import load_font
 
 CLOSING = "，。！？、：；）」』】》,.!?;:…"
@@ -144,8 +145,15 @@ def render_contour(cleaned, blocks, font_path, external_masks=None):
             continue
         base = by_id[block['id']]
         metadata = dict(id=block['id'], baseline_font_size=base['font_size'], font_size=base['font_size'],
+                        render_bbox=base['render_bbox'], region_method=base['region_method'],
+                        direction=base['direction'],
                         adopted=False, reason='current layout retained')
-        if block.get('orientation') != 'vertical' or sum('\u3400' <= c <= '\u9fff' for c in text)/len(text) < .5:
+        metadata.update({key:base[key] for key in ('overflow','clipped','small_text','stroke_width','lines','display_lines') if key in base})
+        if block.get('layout_region_policy') == 'small-text-bounds':
+            metadata['reason'] = 'small text stays at its source position'
+            info.append(metadata)
+            continue
+        if block.get('orientation') != 'vertical' or cjk_content_ratio(text) < .5 or '\n' in text:
             info.append(metadata)
             continue
         if external_masks is not None and block['id'] in external_masks:
@@ -167,7 +175,9 @@ def render_contour(cleaned, blocks, font_path, external_masks=None):
             bubble, region = safe
             allowed = np.zeros(cleaned.shape[:2], bool)
             allowed[bubble[1]:bubble[3], bubble[0]:bubble[2]] = region
-        fitted = fit_contour(text, allowed, font_path, min(64, max(12, round(base['font_size']*1.35))))
+        tokens=vertical_tokens(text)
+        displayed_text=''.join(display for _,display in tokens)
+        fitted = fit_contour(displayed_text, allowed, font_path, min(max(64,round(64*block.get('render_scale',1))), max(12, round(base['font_size']*1.35))))
         if fitted is None or fitted['font'].size < base['font_size']:
             metadata['reason'] = 'contour fit would shrink text'
             info.append(metadata)
@@ -176,7 +186,9 @@ def render_contour(cleaned, blocks, font_path, external_masks=None):
         pen = ImageDraw.Draw(layer)
         color, outline, contrast = contrast_style(cleaned, base['render_bbox'])
         font, stroke = fitted['font'], fitted['stroke']
+        source_chunks=[];offset=0
         for column, chunk in zip(fitted['columns'], fitted['chunks']):
+            source_chunks.append(''.join(raw for raw,_ in tokens[offset:offset+len(chunk)]));offset+=len(chunk)
             x1, y1, x2, y2 = column
             top = y1+(y2-y1-len(chunk)*fitted['cell_height'])/2
             for row, char in enumerate(chunk):
@@ -194,7 +206,7 @@ def render_contour(cleaned, blocks, font_path, external_masks=None):
         x1, y1, x2, y2 = base['render_bbox']
         pixels[y1:y2, x1:x2] = cleaned[y1:y2, x1:x2]
         pixels = np.asarray(Image.alpha_composite(Image.fromarray(pixels).convert('RGBA'), layer).convert('RGB')).copy()
-        metadata.update(adopted=True, reason=method, font_size=font.size, chunks=list(fitted['chunks']),
+        metadata.update(adopted=True, reason=method, font_size=font.size, chunks=source_chunks, lines=source_chunks, display_lines=list(fitted['chunks']),
                         column_boxes=fitted['columns'], outside_pixels=0, median_contrast_ratio=contrast)
         info.append(metadata)
     return Image.fromarray(pixels), info

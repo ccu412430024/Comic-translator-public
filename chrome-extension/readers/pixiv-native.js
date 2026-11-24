@@ -2,7 +2,7 @@
 (()=>{
   "use strict";
   if(location.hostname!=="comic.pixiv.net"||!/^\/viewer\/stories\/[1-9]\d*\/?$/.test(location.pathname))return;
-  const VERSION=4;
+  const VERSION=5;
   if(globalThis.ComicPixivNative?.status?.()?.version===VERSION)return;
   const images=new Map();let cached=null,pending=null,preparing=false,loaded=0,lastError="",observed=null;
   const reference=()=>location.hostname==="comic.pixiv.net"&&/^\/viewer\/stories\/[1-9]\d*\/?$/.test(location.pathname)?"pixiv:episode:"+location.pathname.match(/\/stories\/(\d+)/)[1]:"";
@@ -59,7 +59,7 @@
     }finally{bitmap.close();}
   }
   function status(){const ref=reference(),current=cached?.ref===ref?cached:null,latest=observed?.ref===ref?observed:null;
-    return {ready:!!current,version:VERSION,episode_id:ref.split(':').at(-1)||"",page_count:current?.value.pages.length||0,
+    return {ready:!!current,version:VERSION,native_pages:true,episode_id:ref.split(':').at(-1)||"",page_count:current?.value.pages.length||0,
       read_state:latest?.state??null,is_displayable:latest?.displayable??null,reported_pages:latest?.pages||0,
       chapter_order_source:current?.order?.source||"unavailable",chapter_order_count:current?.order?.chapters.length||0,
       decoded_images:images.size,loaded_images:loaded,last_error:lastError};}
@@ -76,7 +76,7 @@
         if(input.book_ref!==reference())throw new Error("閱讀章節已變更。");
         const group=groups[p-1],canvas=document.createElement("canvas");canvas.width=input.width;canvas.height=input.height;
         const pen=canvas.getContext("2d");pen.fillStyle=input.background||"white";pen.fillRect(0,0,canvas.width,canvas.height);
-        const regions=[];
+        const regions=[],surface_regions=[],nativeItems=[];
         for(let slot=0;slot<group.length;slot++){
           const index=group[slot];if(index===null)continue;
           const page=value.pages[index],image=await load(page);
@@ -89,13 +89,16 @@
           pen.drawImage(image,rect.x,rect.y,rect.width,rect.height);
           const clip=(n,size)=>Math.max(0,Math.min(1,n/size));
           regions.push({index,bbox:[clip(rect.x,canvas.width),clip(rect.y,canvas.height),clip(rect.x+rect.width,canvas.width),clip(rect.y+rect.height,canvas.height)]});
+          surface_regions.push({index,bbox:[rect.x/canvas.width,rect.y/canvas.height,(rect.x+rect.width)/canvas.width,(rect.y+rect.height)/canvas.height]});
+          nativeItems.push({index,image,order:rect.x});
         }
         if(input.book_ref!==reference())throw new Error("閱讀章節已變更。");
         const image=canvas.toDataURL("image/png");canvas.width=canvas.height=0;
         if(image.length>16*1024*1024)throw new Error("Pixiv 預讀畫面過大。");
         const page_identity={book_ref:input.book_ref,pages:regions};
         if(cached?.order)page_identity.chapter_order=cached.order;
-        frames.push({position:p,width:input.width,height:input.height,image,source_pages:regions.map(r=>r.index),page_identity});
+        const native_source=input.include_native?ComicNativeSource.pack(nativeItems.sort((a,b)=>a.order-b.order)):undefined;
+        frames.push({position:p,width:input.width,height:input.height,image,source_pages:regions.map(r=>r.index),page_identity,surface_regions,...(native_source?{native_source}:{})});
       }
       return {book_ref:input.book_ref,positions,frames,native:status()};
     }catch(error){lastError=error.name==="TimeoutError"?"Pixiv 載入逾時，稍後重試。":error.message;throw new Error(lastError);}

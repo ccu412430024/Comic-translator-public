@@ -16,5 +16,5 @@
   }
   ComicReaders.register({id:"pixiv",label:"pixivコミック",endLabel:"已到本章末",supported:url=>!!reference(url),reference,context,
     readerFiles:["readers/pixiv-image.js","readers/pixiv-reader.js"],readerGlobal:"ComicPixivReader",
-    nativeFiles:["readers/pixiv-image.js","readers/pixiv-order.js","readers/pixiv-native.js"],nativeGlobal:"ComicPixivNative"});
+    nativeFiles:["native-source.js","readers/pixiv-image.js","readers/pixiv-order.js","readers/pixiv-native.js"],nativeGlobal:"ComicPixivNative"});
 })();

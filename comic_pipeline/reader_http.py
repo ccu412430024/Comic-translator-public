@@ -10,6 +10,13 @@ import zipfile
 import threading
 
 from .reader import ReaderService, decode_image, png_bytes
+from .reader_frame import FRAME_POLICY
+from .reader_orientation import ORIENTATION_POLICY
+from .lama_cleanup import VERSION as LAMA_CLEANUP_VERSION
+from .reader_layout import SOURCE_LAYOUT_POLICY
+from .rendering import TEXT_RENDER_POLICY
+from .reader_overlay import OVERLAY_POLICY
+from .native_resolution import NATIVE_POLICY
 from .gemini import GeminiError
 from .library import Conflict
 from .reader_diagnostics import append_report
@@ -120,8 +127,11 @@ class ReaderHandler(BaseHTTPRequestHandler):
             return self.json(403, {"error": "不允許的來源"})
         path = urlsplit(self.path).path
         if path == "/api/health":
-            return self.json(200, dict(app="comic-reader", version="0.22.2", ready=True,database="sqlite",database_ready=True,
-                                       extension_id=extension_id()))
+            return self.json(200, dict(app="comic-reader", version="0.25.8", ready=True,database="sqlite",database_ready=True,
+                                       extension_id=extension_id(), processing_frame_policy=FRAME_POLICY,
+                                       text_direction_policy=ORIENTATION_POLICY, lama_cleanup_version=LAMA_CLEANUP_VERSION,
+                                       source_layout_policy=SOURCE_LAYOUT_POLICY, text_render_policy=TEXT_RENDER_POLICY,
+                                       overlay_policy=OVERLAY_POLICY, native_resolution_policy=NATIVE_POLICY))
         if path == "/api/settings":
             return self.json(200, dict(self.server.service.settings(), extension_path=str(EXTENSION)))
         if path == "/api/gpu":
@@ -184,8 +194,8 @@ class ReaderHandler(BaseHTTPRequestHandler):
             if len(parts) not in {3, 4}:
                 return self.json(404, {"error": "找不到這張圖片"})
             identifier = parts[2]
-            if len(parts) == 4 and parts[3] == "image":
-                result = self.server.service.result_image(identifier)
+            if len(parts) == 4 and parts[3] in {"image", "overlay"}:
+                result = self.server.service.result_image(identifier, overlay=parts[3] == "overlay")
                 return self.send(200, result, "image/png") if result else self.json(404, {"error": "圖片尚未完成或已清除"})
             if len(parts) == 3:
                 job = self.server.service.get(identifier)
@@ -197,12 +207,14 @@ class ReaderHandler(BaseHTTPRequestHandler):
                     if file.is_file() and file.suffix in {".json", ".js", ".html", ".css", ".md"}:
                         archive.write(file, "comic-translator/"+file.relative_to(EXTENSION).as_posix())
             return self.send(200, output.getvalue(), "application/zip", {"Content-Disposition": 'attachment; filename="comic-translator-chrome.zip"'})
-        # Only project-generated layout fixtures are exposed as built-in demos.
+        # Synthetic fixtures are served only by the opt-in DOM test harness.
         demo = {"/demo/synthetic-01.png": ROOT/"samples/smoke/01.png",
                 "/demo/synthetic-02.png": ROOT/"samples/smoke/02.png"}
-        if path in {"/model-picker.js", "/work-picker.js", "/library-platforms.js", "/book-context.js", "/gemini-status.js", "/gemini-connection.js"}:
+        if path == "/ui-help.css":
+            return self.send(200, (EXTENSION/"ui-help.css").read_bytes(), "text/css; charset=utf-8")
+        if path in {"/model-picker.js", "/work-picker.js", "/library-platforms.js", "/book-context.js", "/gemini-status.js", "/gemini-connection.js", "/ui-help.js"}:
             return self.send(200, (EXTENSION/path.lstrip("/")).read_bytes(), "text/javascript; charset=utf-8")
-        if path in demo and demo[path].is_file():
+        if getattr(self.server, "test_harness", False) and path in demo and demo[path].is_file():
             return self.send(200, demo[path].read_bytes(), "image/png")
         files = {"/": ("index.html", "text/html; charset=utf-8"),
                  "/index.html": ("index.html", "text/html; charset=utf-8"),
@@ -232,9 +244,12 @@ class ReaderHandler(BaseHTTPRequestHandler):
                        "/test/book-context.js": (EXTENSION/"book-context.js", "text/javascript; charset=utf-8"),
                        "/test/gemini-status.js": (EXTENSION/"gemini-status.js", "text/javascript; charset=utf-8"),
                        "/test/gemini-connection.js": (EXTENSION/"gemini-connection.js", "text/javascript; charset=utf-8"),
+                       "/test/ui-help.js": (EXTENSION/"ui-help.js", "text/javascript; charset=utf-8"),
+                       "/test/ui-help.css": (EXTENSION/"ui-help.css", "text/css; charset=utf-8"),
                        "/test/popup.css": (EXTENSION/"popup.css", "text/css; charset=utf-8"),
                        "/test/overlay-harness.js": (ROOT/"tests/overlay-harness.js", "text/javascript; charset=utf-8"),
                        "/test/page-state.js": (EXTENSION/"page-state.js", "text/javascript; charset=utf-8"),
+                       "/test/floating-panel.js": (EXTENSION/"floating-panel.js", "text/javascript; charset=utf-8"),
                        "/test/translated.png": (ROOT/"samples/smoke/02.png", "image/png"),
                        "/test/content.js": (EXTENSION/"content.js", "text/javascript; charset=utf-8")}
             if path in harness:
@@ -256,7 +271,7 @@ class ReaderHandler(BaseHTTPRequestHandler):
             return self.json(415, {"error": "請使用 JSON"})
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= 17*1024*1024:
+            if not 0 < length <= 34*1024*1024:
                 raise ValueError("請求過大或沒有內容")
             payload = json.loads(self.rfile.read(length))
             if not isinstance(payload, dict):

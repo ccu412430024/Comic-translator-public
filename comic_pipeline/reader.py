@@ -27,6 +27,7 @@ from .reader_options import CLEANING, LAYOUTS, ProcessingError, capabilities
 from .reader_upgrades import ReaderUpgrades, remember
 from .ocr_backend import OCR_MODELS, DEFAULT_OCR
 from .page_identity import validate_identity
+from .reader_frame import FRAME_POLICY, content_bounds, identity_in_bounds, canvas_blocks
 from .reader_chronology import cache_policy as chronology_policy, geometry
 from .vertex import ConnectionStore,VertexClient,VertexCredentials,connection_key,storage_model
 
@@ -118,7 +119,51 @@ class ReaderProcessor:
 
     def process(self, image, mode, provider, settings, progress):
         started = time.perf_counter()
-        timings = {stage: 0.0 for stage in ("detection", "ocr", "translation", "mask", "clean", "bubble_refine", "layout", "encode")}
+        native = settings.get("_native_image")
+        if native is not None:
+            from .native_resolution import NATIVE_POLICY, analysis_image
+            analysis = analysis_image(native)
+            adapted = dict(settings, page_identity=settings["_native_identity"], _reader_frame_policy=NATIVE_POLICY)
+            result = self._process(analysis, mode, provider, adapted, progress)
+            result["metrics"].update(width=native.width, height=native.height,
+                seconds=round(time.perf_counter()-started,2),
+                native_resolution=dict(policy=NATIVE_POLICY, pages=deepcopy(settings["_native_pages"]),
+                    analysis_size=list(analysis.size), native_size=list(native.size), viewport_size=list(image.size)),
+                processing_frame=dict(policy=NATIVE_POLICY, cropped=False, bbox=[0,0,native.width,native.height],
+                    input_size=list(image.size), processing_size=list(analysis.size)))
+            result["metrics"]["layout_geometry"]["coordinates"] = "native-atlas"
+            return result
+        identity = settings.get("page_identity")
+        bounds = content_bounds(identity, image.size)
+        cropped = bounds != (0, 0, image.width, image.height)
+        adapted = settings
+        if cropped:
+            adapted = dict(settings, page_identity=identity_in_bounds(identity, bounds, image.size),
+                           _reader_frame_policy=FRAME_POLICY)
+        working = image.crop(bounds) if cropped else image
+        result = self._process(working, mode, provider, adapted, progress)
+        if cropped:
+            phase = time.perf_counter()
+            with Image.open(io.BytesIO(result["image"])) as rendered:
+                if rendered.size != working.size:
+                    raise ProcessingError("處理後的圖片尺寸未能對應閱讀器頁面。")
+                restored = image.copy()
+                restored.paste(rendered.convert("RGB"), bounds[:2])
+            result["image"] = png_bytes(restored)
+            result["blocks"] = canvas_blocks(result["blocks"], bounds)
+            result["metrics"]["timings"]["encode"] += time.perf_counter() - phase
+            # Persisted translations and their commits retain canonical content
+            # coordinates. Only the public result is mapped to display pixels.
+            result["metrics"]["memory"]["page_identity"] = identity
+        result["metrics"].update(width=image.width, height=image.height,
+            seconds=round(time.perf_counter() - started, 2),
+            processing_frame=dict(policy=FRAME_POLICY, cropped=cropped, bbox=list(bounds),
+                                  input_size=list(image.size), processing_size=list(working.size)))
+        return result
+
+    def _process(self, image, mode, provider, settings, progress):
+        started = time.perf_counter()
+        timings = {stage: 0.0 for stage in ("detection", "ocr", "translation", "orientation", "mask", "clean", "bubble_refine", "layout", "encode")}
         with self.local_lock:
             pixels = np.asarray(image)
             cleaning, layout = settings.get("cleaning", "standard"), settings.get("layout", "contour")
@@ -126,6 +171,9 @@ class ReaderProcessor:
             if ocr_model not in OCR_MODELS:
                 raise ValueError("無效的 OCR 模型")
             memory_mode = mode if ocr_model == DEFAULT_OCR else mode+":ocr="+ocr_model
+            frame_policy = settings.get("_reader_frame_policy")
+            if frame_policy:
+                memory_mode += ":frame=" + frame_policy
             memory_tokens = memory_token_limit(settings.get("memory_tokens", MEMORY_TOKEN_BUDGET))
             if settings.get("work_id") and memory_tokens != MEMORY_TOKEN_BUDGET:
                 memory_mode += ":memory="+str(memory_tokens)
@@ -144,6 +192,8 @@ class ReaderProcessor:
                 page_key = hashlib.sha256((pixel_key+packed(geometry(identity))).encode()).hexdigest()
             memory_model=storage_model(settings)
             translation_key = (page_key, mode, provider, memory_model, hashlib.sha256(settings["key"].encode()).hexdigest(), ocr_model)
+            if frame_policy:
+                translation_key += (frame_policy,)
             if identity:
                 from .work_memory import packed
                 translation_key += (packed(identity),)
@@ -248,8 +298,28 @@ class ReaderProcessor:
                     self.last_gemini_acceleration=dict(deepcopy(acceleration),model=settings["model"])
                 if not selection:
                     remember(self.translations, translation_key, deepcopy(blocks), limit=4)
+            native = settings.get("_native_image")
+            commit_blocks = deepcopy(blocks) if native is not None else blocks
+            stage_key = page_key
+            if native is not None:
+                from .native_resolution import scale_blocks
+                blocks = scale_blocks(blocks, image.size, native.size)
+                pixels = np.asarray(native)
+                stage_key = settings["_native_digest"]
             active = [b for b in blocks if b["source_text"].strip() and not b["preserve_original"]]
+            corrected_directions = []
+            if cleaning.startswith(("ctd-", "hybrid-")):
+                from .reader_orientation import tall_horizontal_candidates, confirm_vertical_text
+                candidates = tall_horizontal_candidates(blocks)
+                if candidates:
+                    progress("orientation", "正在核對文字排列方向", 63)
+                    phase = time.perf_counter()
+                    probability, _ = self.upgrades.text_probability(pixels, stage_key)
+                    corrected_directions = confirm_vertical_text(probability, candidates)
+                    timings["orientation"] = round(time.perf_counter()-phase, 4)
             clean_key = (translation_key, cleaning)
+            if native is not None:
+                clean_key += (stage_key,)
             clean_cached = clean_key in self.cleaned_pages
             if clean_cached:
                 progress("clean", "重用本頁已完成的消字底圖", 78)
@@ -262,7 +332,7 @@ class ReaderProcessor:
                     mask = make_mask(pixels, blocks)
                     self.original_cleaner = self.original_cleaner or OriginalCleaner()
                 else:
-                    mask = self.upgrades.mask(pixels, blocks, cleaning, self.engine, page_key)
+                    mask = self.upgrades.mask(pixels, blocks, cleaning, self.engine, stage_key)
                 timings["mask"] = round(time.perf_counter()-phase, 4)
                 progress("clean", "正在消字："+CLEANING[cleaning], 70)
                 phase = time.perf_counter()
@@ -284,9 +354,11 @@ class ReaderProcessor:
             masks = None
             if layout == "sam":
                 progress("segment", "正在用 SAM 2.1 分割氣泡", 83)
-                masks, sam = self.upgrades.sam_masks(pixels, blocks, page_key)
+                masks, sam = self.upgrades.sam_masks(pixels, blocks, stage_key)
             progress("render", "正在排版", 90)
             phase = time.perf_counter()
+            from .reader_layout import SOURCE_LAYOUT_POLICY, prepare_layout
+            source_layout_ids = prepare_layout(pixels, blocks)
             upstream_layout = {}
             if layout == "comic-original":
                 from .comic_original import render
@@ -295,7 +367,7 @@ class ReaderProcessor:
                     item.get("renderer") == "reader-unicode-fallback" for item in rendered))
             elif layout == "rectangle":
                 from .rendering import render
-                result, _ = render(refined, [b for b in blocks if not b["preserve_original"]], default_font())
+                result, rendered = render(refined, [b for b in blocks if not b["preserve_original"]], default_font())
             else:
                 from .experimental_contour import render_contour
                 result, rendered = render_contour(refined, blocks, default_font(), external_masks=masks)
@@ -307,7 +379,7 @@ class ReaderProcessor:
             timings["encode"] = round(time.perf_counter()-phase, 4)
             progress("complete", "翻譯完成", 100)
             adoption = bool(selection and translation_cached and identity and memory.needs_page_adoption(selection,segment,identity))
-            commit = dict(selection=selection, segment=segment, page=page_key, context=context, blocks=blocks,
+            commit = dict(selection=selection, segment=segment, page=page_key, context=context, blocks=commit_blocks,
                           delta=memory_delta, mode=memory_mode, model=memory_model, translation_key=translation_key,
                           page_identity=identity, image_size=image.size, legacy_page=pixel_key,
                           adopt_cached=adoption) if selection and context is not None and (not translation_cached or adoption) else None
@@ -320,6 +392,9 @@ class ReaderProcessor:
                                      timings=timings, cleanup=cleanup_details,
                                      ocr_model=ocr_model, ocr_name=OCR_MODELS[ocr_model],
                                      ocr=ocr_metrics,detection=detection_metrics,
+                                     orientation_corrections=corrected_directions,
+                                     layout_geometry=dict(policy=SOURCE_LAYOUT_POLICY, coordinates="processing-frame", source_text_ids=source_layout_ids),
+                                     lettering=[{key:row[key] for key in ("id", "font_size", "font_unit", "baseline_font_size", "render_bbox", "region_method", "direction", "reason", "overflow", "clipped", "small_text", "stroke_width", "renderer") if key in row} for row in rendered],
                                      upstream_cleanup=cleanup_details if cleaning == "comic-original" else {}, upstream_layout=upstream_layout,
                                      translator=provider, model=settings["model"] if provider == "gemini" else "",gemini_backend=settings.get("gemini_backend","developer"),
                                      memory=dict(enabled=bool(selection), work_id=selection["id"] if selection else "",
@@ -328,7 +403,7 @@ class ReaderProcessor:
                                          budget=context.get("budget",{}) if context else {},
                                          page_identity=identity,
                                          recent_pages=len(context["dynamic"].get("recent_pages", [])) if context else 0),
-                                     width=image.width, height=image.height))
+                                     width=pixels.shape[1], height=pixels.shape[0]))
 
 
 @dataclass
@@ -341,6 +416,7 @@ class Job:
     canceled: bool = False
     cancel_event: object = field(default_factory=threading.Event,repr=False)
     image: bytes = field(default=b"", repr=False)
+    overlay: bytes = field(default=b"", repr=False)
     metrics: dict = field(default_factory=dict)
     error: str = ""
     cache_group: str = field(default="", repr=False)
@@ -367,7 +443,8 @@ class Job:
         return dict(id=self.id, state=self.state, stage=self.stage, message=message,
                     progress=self.progress, metrics=self.metrics, error=self.error,
                     elapsed_seconds=elapsed, stage_seconds=stage_seconds, failure=self.failure,
-                    image_url=f"/api/jobs/{self.id}/image" if self.state == "done" else None)
+                    image_url=f"/api/jobs/{self.id}/image" if self.state == "done" else None,
+                    overlay_url=f"/api/jobs/{self.id}/overlay" if self.state == "done" and self.overlay else None)
 
 
 class ReaderService:
@@ -407,6 +484,7 @@ class ReaderService:
 
     def settings(self):
         from .model_backend import gpu_residency, measured_device
+        from .native_resolution import NATIVE_POLICY, ANALYSIS_LONG_SIDE
         with self.lock:
             auth=self.vertex_auth.status();vertex=self.connection["gemini_backend"]=="vertex"
             ready=bool(self.connection["vertex_project"] and auth["ready"]) if vertex else bool(self._key)
@@ -415,9 +493,11 @@ class ReaderService:
                         gemini_models=deepcopy(MODEL_PRESETS),
                         cleaning_modes=CLEANING, layout_modes=LAYOUTS, capabilities=capabilities(),
                         default_translator="gemini", credentials_saved_to_disk=False,
-                        renderer="selectable-processing-v10-vertical-dashes", inference_policy={name:measured_device(name) for name in ("rtdetr","paddle","ctd","aot")}, gpu_residency=gpu_residency(),
+                        renderer="selectable-processing-v14-vertical-symbols", transparent_overlays=True,
+                        native_resolution=dict(policy=NATIVE_POLICY, platforms=["bookwalker", "pixiv", "ichicomi"], analysis_long_side=ANALYSIS_LONG_SIDE),
+                        inference_policy={name:measured_device(name) for name in ("rtdetr","paddle","ctd","aot")}, gpu_residency=gpu_residency(),
                         gpu_release=True, gpu_epoch=self.gpu_epoch, gpu_state=self.gpu_status(),
-                        work_memory=True, bookwalker_prefetch=True, bookwalker_prefetch_version=2,reader_prefetch=True,reader_platforms=["bookwalker","pixiv"],reader_adapter_version=1,prefetch_parallelism_max=MAX_PREFETCH,prefetch_count_max=MAX_PREFETCH,
+                        work_memory=True, bookwalker_prefetch=True, bookwalker_prefetch_version=2,reader_prefetch=True,reader_platforms=["bookwalker","pixiv","ichicomi"],reader_adapter_version=1,prefetch_parallelism_max=MAX_PREFETCH,prefetch_count_max=MAX_PREFETCH,
                         memory_persistence="local-sqlite-text-only", library_management=True, recent_story=True, rolling_story_outline=True,
                         pixiv_chapter_order=True,default_research_model=DEFAULT_RESEARCH_MODEL,
                         memory_budget=dict(limit_estimated_tokens=MEMORY_TOKEN_BUDGET,choices=list(MEMORY_TOKEN_CHOICES),
@@ -494,7 +574,7 @@ class ReaderService:
     def library_runtime(self, identifier=None):
         with self.lock:
             jobs = [dict(job.public(), catalogue_id=job.catalogue_id or job.work_id,
-                         image_bytes=len(job.image)) for job in self.jobs.values()
+                         image_bytes=len(job.image)+len(job.overlay), overlay_bytes=len(job.overlay)) for job in self.jobs.values()
                     if identifier is None or identifier in {job.catalogue_id, job.work_id}]
             sessions = [dict(id=s.id, active=s.active, pages=len(s.entries),
                              catalogue_id=s.options.get("catalogue_id") or s.options.get("work_id", ""))
@@ -509,7 +589,7 @@ class ReaderService:
                 self.cancel_prefetch(session.id)
         for key, job in list(self.jobs.items()):
             if identifier in {job.catalogue_id, job.work_id}:
-                job.stop();job.image=b""
+                job.stop();job.image=job.overlay=b""
                 self.jobs.pop(key, None)
         for signature, key in list(self.cache.items()):
             if key not in self.jobs:
@@ -702,7 +782,7 @@ class ReaderService:
             identity=validate_identity(payload.get("page_identity"))
             if identity and identity["book_ref"]!=session.book_ref:
                 raise ValueError("預翻譯原始頁面不屬於這本書")
-            job = self.submit(dict(session.options,image=payload.get("image"),page_identity=identity,_prefetch_page=page), _prefetch=session)
+            job = self.submit(dict(session.options,image=payload.get("image"),native_source=payload.get("native_source"),page_identity=identity,_prefetch_page=page), _prefetch=session)
             with session.lock:session.entries.append(dict(page_id=page,job=job["id"]))
             session.touched = time.monotonic()
             return job
@@ -786,9 +866,11 @@ class ReaderService:
         if _prefetch:
             settings.update(_memory_store=_prefetch.memory,_prefetch_id=_prefetch.id,_prefetch=_prefetch,_prefetch_page=payload.get("_prefetch_page"))
         image = decode_image(payload.get("image"))
+        from .native_resolution import decode_native
+        settings.update(decode_native(payload.get("native_source"),identity,decode_image))
         signature = hashlib.sha256(image.tobytes()+str((image.size, mode, ocr_model, provider, storage_model(settings), cleaning, layout,
                                    work_id, segment_id, catalogue, settings.get("memory_signature"),settings.get("force_token"),settings.get("_prefetch_id"),identity,settings["gemini_cache"],settings["gemini_tier"],settings["memory_tokens"] if work_id else None)).encode()+
-                                   hashlib.sha256(settings["key"].encode()).digest()).hexdigest()
+                                   hashlib.sha256(settings["key"].encode()).digest()+settings.get("_native_digest","").encode()).hexdigest()
         group = hashlib.sha256(image.tobytes()+str((mode,ocr_model,provider,storage_model(settings),work_id,segment_id,settings.get("memory_signature"),identity)).encode()).hexdigest()
         with self.lock:
             self._check_gpu_request(payload)
@@ -857,6 +939,14 @@ class ReaderService:
         try:
             progress("detect", "正在準備翻譯", 1)
             result = self.processor.process(image, mode, provider, settings, progress)
+            if job.cancel_event.is_set():
+                raise Canceled()
+            from .reader_overlay import make_overlay
+            overlay, overlay_details = make_overlay(settings.get("_native_image",image), result["image"])
+            result["metrics"]["overlay"] = overlay_details
+            result["metrics"].setdefault("timings", {})["overlay"] = overlay_details["seconds"]
+            if "seconds" in result["metrics"]:
+                result["metrics"]["seconds"] = round(result["metrics"]["seconds"]+overlay_details["seconds"], 2)
             with self.lock:
                 if job.canceled:
                     raise Canceled()
@@ -876,6 +966,7 @@ class ReaderService:
                     result["metrics"]["prefetch"] = dict(session_id=speculative.id,page_id=settings["_prefetch_page"],staged=True,parallelism=speculative.parallelism)
                     result["metrics"].setdefault("memory",{}).update(saved=False,staged=True)
                 job.image, job.metrics = result["image"], result["metrics"]
+                job.overlay = overlay
                 job.state, job.stage, job.message, job.progress = "done", "complete", "翻譯完成", 100
                 if settings.get("force_translation"):
                     for signature_key, identifier in list(self.cache.items()):
@@ -935,10 +1026,10 @@ class ReaderService:
             job = self.jobs.get(identifier)
             return job.public() if job else None
 
-    def result_image(self, identifier):
+    def result_image(self, identifier, overlay=False):
         with self.lock:
             job = self.jobs.get(identifier)
-            return job.image if job and job.state == "done" else None
+            return (job.overlay if overlay else job.image) if job and job.state == "done" else None
 
     def cancel(self, identifier):
         with self.lock:

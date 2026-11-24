@@ -3,6 +3,7 @@ from pathlib import Path
 from copy import deepcopy
 import math
 import os
+import unicodedata
 
 import mahotas
 import numpy as np
@@ -11,8 +12,58 @@ from .fonts import load_font
 
 
 # Display substitutions only: stored translations and horizontal text stay intact.
-VERTICAL_DASHES = "—―–"
+VERTICAL_DASHES = "—―–‐‑‒﹘﹣－─━ーｰ"
 VERTICAL_FORMS = str.maketrans("，。！？：；「」『』（）、…—―–", "︐︒︕︖︓︔﹁﹂﹃﹄︵︶︑︙︱︱︲")
+VERTICAL_FORMS.update(str.maketrans({"⋯":"︙", "‥":"︰", "‐":"︱", "‑":"︱", "‒":"︱", "﹘":"︱", "﹣":"︱", "－":"︱", "─":"│", "━":"┃", "ー":"︱", "ｰ":"︱"}))
+TEXT_RENDER_POLICY = "vertical-symbols-v3"
+
+
+def vertical_punctuation(text):
+    return bool(text.strip()) and all(char.isspace() or unicodedata.category(char).startswith("P")
+        or char in "⋯⋮︙︰︱︲│┃"+VERTICAL_DASHES for char in text)
+
+
+def cjk_content_ratio(text):
+    """Punctuation must not turn a short Chinese utterance into Latin text."""
+    letters=[c for c in text if unicodedata.category(c)[0] in "LN"]
+    def east_asian(c):
+        name=unicodedata.name(c, "")
+        return name.startswith(("CJK UNIFIED IDEOGRAPH", "CJK COMPATIBILITY IDEOGRAPH", "HIRAGANA", "KATAKANA"))
+    return sum(east_asian(c) for c in letters)/len(letters) if letters else 0
+
+
+def vertical_tokens(text):
+    """Pairs of unchanged source text and one vertical display glyph.
+
+    Three ASCII/full-width dots occupy one ellipsis cell, not three character
+    cells. The original text remains authoritative for translation and memory.
+    """
+    result=[];index=0
+    while index<len(text):
+        char=text[index]
+        if char in ".．":
+            end=index+1
+            while end<len(text) and text[end] in ".．":end+=1
+            remaining=end-index
+            while remaining>=3:
+                result.append((text[index:index+3],"︙"));index+=3;remaining-=3
+            if remaining==2:
+                result.append((text[index:index+2],"︰"));index+=2
+            elif remaining:
+                result.append((text[index],text[index]));index+=1
+            continue
+        display="︱" if char=="-" and (index>0 and text[index-1]=="-" or index+1<len(text) and text[index+1]=="-") else char.translate(VERTICAL_FORMS)
+        result.append((char,display));index+=1
+    return result
+
+
+def qt_vertical_text(text):
+    """Qt rotates canonical horizontal punctuation using its glyph rules."""
+    result=[]
+    for raw,display in vertical_tokens(text):
+        if len(raw)>1 and all(c in ".．" for c in raw):result.append("…" if len(raw)==3 else "‥")
+        else:result.append(raw)
+    return "".join(result)
 
 
 def default_font():
@@ -47,11 +98,11 @@ def wrap_text(draw, text, font, width):
     return lines or [""]
 
 
-def fit_text(draw, text, font_path, box, stroke_width=0):
+def fit_text(draw, text, font_path, box, stroke_width=0, maximum=64, minimum=6):
     x1, y1, x2, y2 = box
     width, height = max(1, x2-x1), max(1, y2-y1)
     best = None
-    for size in range(max(6, min(64, height)), 5, -1):
+    for size in range(max(minimum, min(maximum, height)), minimum-1, -1):
         font = load_font(str(font_path), size)
         lines = wrap_text(draw, text, font, width)
         value = "\n".join(lines)
@@ -109,6 +160,13 @@ def _free_text_region(cleaned, box, fallback="text-box"):
     area = (local[2]-local[0])*(local[3]-local[1])
     if area < roi.shape[0]*roi.shape[1]*.40 or min(local[2]-local[0], local[3]-local[1]) < 12:
         return box, fallback, None
+    # A thin dark line can split an otherwise white text area into long
+    # strips. Shrinking is justified by substantial artwork, not by a thin
+    # divider or speckle left after inpainting.
+    if local[2]-local[0] < roi.shape[1]*.75 or local[3]-local[1] < roi.shape[0]*.75:
+        artwork = largest_rectangle(~mask)
+        if artwork[2]-artwork[0] < roi.shape[1]*.2 or artwork[3]-artwork[1] < roi.shape[0]*.2:
+            return box, fallback, None
     return [local[0]+x1, local[1]+y1, local[2]+x1, local[3]+y1], "uniform-background", None
 
 
@@ -128,6 +186,10 @@ def choose_region(cleaned, block, neighbors=()):
     if block.get("layout_bbox"):
         return _clamp(block["layout_bbox"], width, height), "gemini-region", None
     box = _clamp(block["bbox"], width, height)
+    if block.get("layout_region_policy") == "small-text-bounds":
+        return box, "small-text-bounds", None
+    if block.get("layout_region_policy") == "textured-bubble-text-bounds":
+        return box, "source-text-bounds", None
     bubble = block.get("bubble_bbox")
     if not bubble:
         return _free_text_region(cleaned, box)
@@ -202,38 +264,38 @@ def contrast_style(cleaned, box):
 
 def _vertical_columns(text, capacity):
     columns = []
-    column = ""
+    column = []
     closing = "，。！？、：；）」』】》,.!?;:"
-    for char in text:
+    for char,display in vertical_tokens(text):
         if char == "\n":
             if column:
-                columns.append(column)
-            column = ""
+                columns.append("".join(column))
+            column = []
         elif len(column) >= capacity:
             if char in closing and len(column) > 1:
-                columns.append(column[:-1])
-                column = column[-1] + char
+                columns.append("".join(column[:-1]))
+                column = [column[-1],char]
             else:
-                columns.append(column)
-                column = char
+                columns.append("".join(column))
+                column = [char]
         else:
-            column += char
+            column.append(char)
     if column:
-        columns.append(column)
+        columns.append("".join(column))
     return columns
 
 
-def fit_vertical(text, font_path, box, stroke):
+def fit_vertical(text, font_path, box, stroke, maximum=64, minimum=6):
     width, height = max(1, box[2]-box[0]), max(1, box[3]-box[1])
     fitted = None
-    for size in range(max(6, min(64, height)), 5, -1):
+    for size in range(max(minimum, min(maximum, height)), minimum-1, -1):
         font = load_font(str(font_path), size)
         cell_h = max(1, math.ceil(size*1.18))
         cell_w = max(1, math.ceil(size*1.2))
         capacity = max(1, (height-2*stroke)//cell_h)
         columns = _vertical_columns(text, capacity)
         fitted = (font, columns, cell_w, cell_h)
-        if len(columns)*cell_w+2*stroke <= width and max(map(len, columns))*cell_h+2*stroke <= height:
+        if len(columns)*cell_w+2*stroke <= width and max(len(vertical_tokens(c)) for c in columns)*cell_h+2*stroke <= height:
             return fitted, False
     return fitted, True
 
@@ -241,12 +303,11 @@ def fit_vertical(text, font_path, box, stroke):
 def _draw_vertical(draw, box, fitted, color, outline, stroke):
     font, columns, cell_w, cell_h = fitted
     width = len(columns)*cell_w
-    height = max(map(len, columns))*cell_h
+    height = max(len(vertical_tokens(c)) for c in columns)*cell_h
     start_x = box[0]+(box[2]-box[0]-width)/2
     start_y = box[1]+(box[3]-box[1]-height)/2
     for column_index, column in enumerate(columns):
-        for row, char in enumerate(column):
-            char = char.translate(VERTICAL_FORMS)
+        for row, (_,char) in enumerate(vertical_tokens(column)):
             bounds = draw.textbbox((0, 0), char, font=font, stroke_width=stroke)
             x = start_x+(len(columns)-1-column_index)*cell_w+(cell_w-(bounds[2]-bounds[0]))/2-bounds[0]
             y = start_y+row*cell_h+(cell_h-(bounds[3]-bounds[1]))/2-bounds[1]
@@ -304,23 +365,33 @@ def render(cleaned, blocks, font_path, style="outline"):
         neighbors = [other.get("layout_bbox", other["bbox"]) for j, other in enumerate(expanded) if j != index]
         box, region_method, _ = choose_region(cleaned, block, neighbors)
         x1, y1, x2, y2 = box
-        padding = max(1, min(4, (x2-x1)//15, (y2-y1)//15))
+        render_scale = max(1, float(block.get("render_scale", 1)))
+        small = region_method == "small-text-bounds"
+        if small:
+            render_scale = max(1, float(block.get("source_layout_scale",render_scale)))
+        maximum = max(64, round(64*render_scale))
+        padding = max(1, min(round(4*render_scale), (x2-x1)//15, (y2-y1)//15))
+        if small and min(x2-x1,y2-y1) < 16:
+            padding = 0
         box = [x1+padding, y1+padding, x2-padding, y2-padding]
         color, outline, contrast = contrast_style(cleaned, box)
-        stroke = 2 if min(x2-x1, y2-y1) >= 65 else 1
-        cjk_ratio = sum("\u3400" <= c <= "\u9fff" for c in text)/max(1, len(text))
+        stroke = max(1, round((2 if min(x2-x1, y2-y1)/render_scale >= 65 else 1)*render_scale))
+        if small:
+            stroke = min(stroke, max(1,min(x2-x1,y2-y1)//12))
+        cjk_ratio = cjk_content_ratio(text)
+        symbols_only = vertical_punctuation(text)
         original = block["bbox"]
-        vertical = block.get("orientation") == "vertical" and (block.get("layout_bbox") or
+        vertical = block.get("orientation") == "vertical" and (symbols_only or block.get("layout_bbox") or
             (box[3]-box[1]) > (box[2]-box[0])*1.25 or
-            (original[3]-original[1]) > (original[2]-original[0])*1.2) and cjk_ratio >= .5
+            (original[3]-original[1]) > (original[2]-original[0])*1.2) and (cjk_ratio >= .5 or symbols_only)
         layer = Image.new("RGBA", result.size)
         pen = ImageDraw.Draw(layer)
         if vertical:
-            fitted, overflow = fit_vertical(text, font_path, box, stroke)
+            fitted, overflow = fit_vertical(text, font_path, box, stroke, maximum=maximum, minimum=2 if small else 6)
             font, lines, _, _ = fitted
             _draw_vertical(pen, box, fitted, color, outline, stroke)
         else:
-            (font, value, bounds), overflow = fit_text(pen, text, font_path, box, stroke)
+            (font, value, bounds), overflow = fit_text(pen, text, font_path, box, stroke, maximum=maximum, minimum=2 if small else 6)
             lines = value.splitlines()
             x = box[0]+(box[2]-box[0]-(bounds[2]-bounds[0]))/2-bounds[0]
             y = box[1]+(box[3]-box[1]-(bounds[3]-bounds[1]))/2-bounds[1]
@@ -337,10 +408,11 @@ def render(cleaned, blocks, font_path, style="outline"):
         result = Image.alpha_composite(result.convert("RGBA"), layer).convert("RGB")
         info.append({"id": block["id"], "font_size": font.size, "render_bbox": box,
                      "overflow": overflow, "lines": lines, "direction": "vertical-rtl" if vertical else "horizontal",
+                     "display_lines": ["".join(display for _,display in vertical_tokens(line)) for line in lines] if vertical else lines,
                      "region_method": region_method, "fill": list(color), "outline": list(outline),
                      "stroke_width": stroke, "median_contrast_ratio": contrast,
                      "segment_index": block.get("segment_index", 1), "segment_count": block.get("segment_count", 1),
-                     "plate_applied": False, "small_text": font.size < 10, "clipped": clipped})
+                     "plate_applied": False, "small_text": small or font.size/render_scale < 10, "clipped": clipped})
     return result, info
 
 

@@ -16,5 +16,5 @@
     return {title:name.slice(0,300),author:String(author||"").slice(0,200),ref:id?"bookwalker:"+id:name?"title:"+name.normalize("NFKC").toLowerCase():""};
   }
   ComicReaders.register({id:"bookwalker",label:"BookWalker",probePath:"/test/bookwalker-probe",supported,reference,context,
-    readerFiles:["bookwalker-reader.js"],readerGlobal:"ComicBookWalker",nativeFiles:["bookwalker-native.js"],nativeGlobal:"ComicBookWalkerNative"});
+    readerFiles:["bookwalker-reader.js"],readerGlobal:"ComicBookWalker",nativeFiles:["native-source.js","bookwalker-native.js"],nativeGlobal:"ComicBookWalkerNative"});
 })();
