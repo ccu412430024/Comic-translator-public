@@ -509,6 +509,7 @@ class ReaderService:
         self.chapters=ChapterTasks(self)
 
     def settings(self):
+        from .chapter_cache import DEFAULT_MEMORY_MIB,MEMORY_MIB_CHOICES
         from .model_backend import gpu_residency, measured_device
         from .native_resolution import NATIVE_POLICY, ANALYSIS_LONG_SIDE
         with self.lock:
@@ -522,6 +523,7 @@ class ReaderService:
                         renderer="selectable-processing-v14-vertical-symbols", transparent_overlays=True,
                         native_resolution=dict(policy=NATIVE_POLICY, platforms=["bookwalker", "pixiv", "ichicomi", "kadocomi"], analysis_long_side=ANALYSIS_LONG_SIDE),
                         chapter_translation=True,chapter_platforms=['pixiv','ichicomi','kadocomi'],chapter_max_frames=200,
+                        chapter_memory_mib=DEFAULT_MEMORY_MIB,chapter_memory_choices=list(MEMORY_MIB_CHOICES),
                         inference_policy={name:measured_device(name) for name in ("rtdetr","paddle","ctd","aot")}, gpu_residency=gpu_residency(),
                         gpu_release=True, gpu_epoch=self.gpu_epoch, gpu_state=self.gpu_status(),
                         work_memory=True, bookwalker_prefetch=True, bookwalker_prefetch_version=2,reader_prefetch=True,reader_platforms=["bookwalker","pixiv","ichicomi","kadocomi"],reader_adapter_version=1,prefetch_parallelism_max=MAX_PREFETCH,prefetch_count_max=MAX_PREFETCH,

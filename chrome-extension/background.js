@@ -240,6 +240,7 @@ async function startAhead(tab,options){
     if((options.prefetch_parallelism||1)>(settings.prefetch_parallelism_max||1))throw new Error("請重新啟動新版本機服務以啟用同時預翻。");
     if(options.prefetch_count>(settings.prefetch_count_max||3))throw new Error("請重新啟動新版本機服務以啟用五畫面預翻。");
     if(options.translator==="gemini"&&!(settings.gemini_ready??settings.has_gemini_key))throw new Error(globalThis.ComicGeminiConnection?.problem(settings)||"請先設定 Gemini API 連線。");
+    if(options.translation_scope==='chapter'&&!settings.chapter_memory_choices?.includes(options.chapter_memory_mib??1024))throw Error('請重新啟動新版（0.27.1 以上）本機服務，套用整話記憶體額度。');
     await installReader(tab.id,tab.url,true);
     await notify(tab.id,{type:"comic:clear"});
     const ticket=await notify(tab.id,{type:"comic:reader:prepare",run_id:state.id});
@@ -249,6 +250,7 @@ async function startAhead(tab,options){
     state.payload={mode:options.mode,ocr_model:options.ocr_model||"base",translator:options.translator,model:options.model||settings.model,cleaning:options.cleaning||"standard",layout:options.layout||"contour",work_id:options.work_id||"",segment_id:options.segment_id||"",force_translation:!!options.force_translation,catalogue_id:options.catalogue_id||"",catalogue_epoch:options.catalogue_epoch||"",gpu_epoch:settings.gpu_epoch||0,
       gemini_cache:options.gemini_cache||"off",gemini_tier:options.gemini_tier||"standard",memory_tokens:options.memory_tokens??12000,prefetch_parallelism:options.prefetch_parallelism||1};
     Object.assign(state.payload,globalThis.ComicGeminiConnection?.payload(settings)||{});
+    if(options.translation_scope==='chapter')state.payload.chapter_memory_mib=options.chapter_memory_mib??settings.chapter_memory_mib??1024;
     await notify(tab.id,{type:"comic:reader:watch",run_id:state.id});
     state.rebasing=true;
     const prepared=options.translation_scope==='chapter'?await prepareChapter(tab,state,ticket,settings):await nativeFrames(tab.id,ticket.book_ref,ticket.frame,options.prefetch_count,state);

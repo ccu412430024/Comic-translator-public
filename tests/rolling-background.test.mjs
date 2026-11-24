@@ -216,9 +216,10 @@ test('Vertex rolling jobs and worker snapshots keep connection fields without OA
 
 test('joint chapter collects all sources before generation, translates past five frames and restores compact metadata',async()=>{
   const book='kadocomi:episode:KC_0000010000000001_E',kadoTab={...tab,url:'https://comic-walker.com/detail/KC_000001_S/episodes/KC_0000010000000001_E?episodeType=first'};
-  const h=harness({chapter_platforms:['kadocomi'],chapter_max_frames:200},{bookRef:book,nativeSources:true,sparseOverlay:true,chapterFrames:16});
+  const h=harness({chapter_platforms:['kadocomi'],chapter_max_frames:200,chapter_memory_choices:[512,1024,2048,4096]},{bookRef:book,nativeSources:true,sparseOverlay:true,chapterFrames:16});
   h.current=7;
-  await h.api.startAhead(kadoTab,{...options,book_ref:book,translation_scope:'chapter',prefetch_parallelism:5});
+  await h.api.startAhead(kadoTab,{...options,book_ref:book,translation_scope:'chapter',chapter_memory_mib:4096,prefetch_parallelism:5});
+  assert.equal(h.calls.find(c=>c.path==='/api/chapters').data.chapter_memory_mib,4096);
   assert.equal(h.state.queue.ready,16,h.state.notice);
   const collected=h.calls.filter(c=>c.path==='/api/chapters/chapter-run/frames');
   assert.equal(collected.length,16);

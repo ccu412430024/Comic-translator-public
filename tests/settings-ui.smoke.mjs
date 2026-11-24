@@ -78,7 +78,7 @@ async function tooltip(page,selector){
       const originalFetch=window.fetch.bind(window);
       window.fetch=(url,options)=>originalFetch(typeof url==='string'?url.replace('http://127.0.0.1:8765',location.origin):url,options);
       window.testWrites=[];window.testMessages=[];
-      const prefs={mode:'tiled',ocr_model:'nar',translator:'gemini',cleaning:'hybrid-lama',layout:'contour',translation_scope:'chapter',prefetch_count:3,prefetch_parallelism:2,memory_tokens:24000,gemini_cache:'explicit',gemini_tier:'standard',model:'gemini-3.5-flash-lite'};
+      const prefs={mode:'tiled',ocr_model:'nar',translator:'gemini',cleaning:'hybrid-lama',layout:'contour',translation_scope:'chapter',chapter_memory_mib:2048,prefetch_count:3,prefetch_parallelism:2,memory_tokens:24000,gemini_cache:'explicit',gemini_tier:'standard',model:'gemini-3.5-flash-lite'};
       window.chrome={storage:{local:{async get(){return prefs;},async set(value){Object.assign(prefs,value);window.testWrites.push(value);}},session:{async get(){return {};},async set(){},async remove(){}}},
         tabs:{async query(){return [{id:7,title:'漫畫閱讀',url:location.search.includes('chapter')?'https://comic.pixiv.net/viewer/stories/12345':'https://viewer.bookwalker.jp/03/30/viewer.html?cid=00000000-0000-0000-0000-000000000000'}];}},
         scripting:{async executeScript(){return [];}},runtime:{async sendMessage(value){window.testMessages.push(value);return {ok:true};}}};
@@ -142,6 +142,9 @@ async function tooltip(page,selector){
     assert.equal(await page.locator('#prefetch-count').isDisabled(),true);
     assert.equal(await page.locator('#capture').textContent(),'開始整話翻譯');
     assert.equal(await page.locator('#chapter-note').isVisible(),true);
+    assert.equal(await page.locator('#chapter-memory-mib').inputValue(),'2048');
+    await page.locator('#chapter-memory-mib').selectOption('4096');
+    await page.waitForFunction(()=>window.testWrites.some(v=>v.chapter_memory_mib===4096));
     await page.locator('#translation-scope').scrollIntoViewIfNeeded();await tooltip(page,'[data-help=chapter]');
     await noOverflow(page);await screenshot(page,'popup-chapter');
     assert.ok(requests.every(x=>!x.path.includes('/jobs')),'No translation jobs created');

@@ -7,7 +7,6 @@ from .translation import TranslationError
 
 CHAPTER_POLICY = "joint-chapter-v1"
 MAX_CHAPTER_FRAMES = 200
-MAX_CHAPTER_BYTES = 192 * 1024 * 1024
 MAX_SOURCE_BYTES = 1024 * 1024
 BRIEF_IMAGE_BYTES = 8 * 1024 * 1024
 
@@ -61,15 +60,17 @@ def understand_chapter(client,frames,prior_context,progress):
         return dict(policy=CHAPTER_POLICY,digest=digest,sources=sources,guide=dict(overview="",glossary=[],voices=[],uncertainties=[])),[]
     groups=[];group=[];size=0
     for frame in frames:
-        image=frame["preview"]
-        if group and (len(group)>=24 or size+len(image)>BRIEF_IMAGE_BYTES):groups.append(group);group=[];size=0
-        group.append(frame);size+=len(image)
+        image_size=frame.get('preview_size')
+        if image_size is None:image_size=len(frame['preview'])
+        if group and (len(group)>=24 or size+image_size>BRIEF_IMAGE_BYTES):groups.append(group);group=[];size=0
+        group.append(frame);size+=image_size
     if group:groups.append(group)
     guides=[];requests=[]
     for i,group in enumerate(groups):
         progress("understand",f"正在結合整話畫面與原文理解（{i+1}/{len(groups)}）")
         prompt=prefix+"IMAGES IN ORDER: "+packed([f["position"] for f in group])+"\nPrepare the chapter translation guide; image details are available for these screens."
-        result,meta=client.generate_json(prompt,[f["preview"] for f in group],GUIDE_SCHEMA,max_output_tokens=8192,
+        images=[f['preview']() if callable(f['preview']) else f['preview'] for f in group]
+        result,meta=client.generate_json(prompt,images,GUIDE_SCHEMA,max_output_tokens=8192,
             stable_prefix=prefix,cache_scope="chapter-guide:"+digest)
         guides.append(clean_guide(result,sources));requests.append(meta)
     if len(guides)>1:

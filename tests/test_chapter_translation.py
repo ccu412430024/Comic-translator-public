@@ -50,8 +50,8 @@ class ChapterTests(unittest.TestCase):
             page_identity=dict(book_ref=BOOK,pages=[dict(index=ids[0],bbox=[.5,0,1,1]),dict(index=ids[1],bbox=[0,0,.5,1])]),
             sample=[255]*(96*64*4))
 
-    def ready(self,count=2):
-        identifier=self.service.chapters.create(dict(self.options,positions=list(range(1,count+1))))['id']
+    def ready(self,count=2,**options):
+        identifier=self.service.chapters.create(dict(self.options,positions=list(range(1,count+1)),**options))['id']
         for p in range(1,count+1):self.service.chapters.upload(identifier,self.frame(p))
         self.assertEqual(self.client.calls,[],'No generation before all pages are collected')
         self.service.chapters.understand(identifier)
@@ -110,6 +110,18 @@ class ChapterTests(unittest.TestCase):
 
     def test_bookwalker_does_not_guess_chapter_boundaries(self):
         with self.assertRaises(ValueError):self.service.chapters.create(dict(self.options,positions=[1],book_ref='bookwalker:11111111-2222-4333-8444-555555555555'))
+
+    def test_selected_memory_capacity_and_lossless_source_survive_joint_understanding(self):
+        identifier=self.ready(1,chapter_memory_mib=2048)
+        task=self.service.chapters.tasks[identifier];cache=task['sources']
+        self.assertEqual(self.service.chapters.status(identifier)['source_cache']['memory_limit'],2048*1024*1024)
+        self.assertNotIn('payload',task['frames'][1])
+        source=self.service.chapters.source(identifier,1);expected=self.frame(1)
+        self.assertEqual(source['image'],expected['image']);self.assertEqual(source['native_source'],expected['native_source'])
+        with self.assertRaises(ValueError):cache.preview(1)
+        self.assertEqual(self.service.chapters.store.load(identifier)['options']['chapter_memory_mib'],2048)
+        self.service.chapters.cancel(identifier)
+        self.assertEqual(cache.status()['memory_bytes'],0)
 
     def test_rerender_preserves_original_usage_and_observations_and_clear_removes_chapter_data(self):
         self.client.delta=dict(scene=dict(text='約好明天見面',certainty='explicit',evidence=[dict(id='b0001',quote='明日会おう')]))

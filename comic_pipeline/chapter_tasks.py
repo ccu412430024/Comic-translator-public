@@ -8,8 +8,8 @@ import threading
 import time
 
 from .chapter_store import ChapterStore
-from .chapter_translation import (CHAPTER_POLICY,MAX_CHAPTER_FRAMES,MAX_CHAPTER_BYTES,
-    chapter_sources,packed,understand_chapter)
+from .chapter_cache import ChapterCache,memory_mib,DEFAULT_MEMORY_MIB
+from .chapter_translation import MAX_CHAPTER_FRAMES,chapter_sources,understand_chapter
 from .gemini import GeminiError, GeminiCancelled, valid_model
 from .memory_budget import MEMORY_TOKEN_BUDGET,memory_token_limit
 from .native_resolution import decode_native
@@ -40,6 +40,7 @@ class ChapterTasks:
         if not chapter_ref(book) or not isinstance(positions,list) or not 1<=len(positions)<=MAX_CHAPTER_FRAMES or positions!=list(range(1,len(positions)+1)):
             raise ValueError('整話翻譯需要完整且有明確章節邊界的頁序')
         if payload.get('translator','gemini')!='gemini':raise ValueError('整話共同理解需要 Gemini')
+        capacity=memory_mib(payload.get('chapter_memory_mib',DEFAULT_MEMORY_MIB))
         mode=payload.get('mode','standard');ocr=payload.get('ocr_model',DEFAULT_OCR)
         cleaning=payload.get('cleaning','standard');layout=payload.get('layout','contour')
         if mode not in MODES or ocr not in OCR_MODELS or cleaning not in CLEANING or layout not in LAYOUTS:raise ValueError('整話處理選項無效')
@@ -62,6 +63,7 @@ class ChapterTasks:
                 value=payload.get(key,'off' if key=='gemini_cache' else 'standard')
                 if value not in choices:raise ValueError('Gemini 快取或服務等級無效')
                 settings[key]=value
+            settings['chapter_memory_mib']=capacity
             settings['memory_tokens']=memory_token_limit(payload.get('memory_tokens',MEMORY_TOKEN_BUDGET))
             settings['work_id']=payload.get('work_id','');settings['segment_id']=payload.get('segment_id','')
             if settings['work_id']:
@@ -70,7 +72,7 @@ class ChapterTasks:
         options={k:v for k,v in settings.items() if not k.startswith('_') and k!='key'}
         identifier=secrets.token_hex(12);event=threading.Event();settings['_cancel_event']=event
         task=dict(id=identifier,book_ref=book,positions=positions,settings=settings,options=options,event=event,
-            frames={},state='collecting',message='正在預讀整話原圖與文字',bytes=0,usage=[],touched=time.monotonic())
+            frames={},sources=ChapterCache(limit=capacity*1024*1024),state='collecting',message='正在預讀整話原圖與文字',usage=[],touched=time.monotonic())
         with self.lock:
             active=[t for t in self.tasks.values() if not t['event'].is_set()]
             if len(active)>=2:self.cancel(active[0]['id'])
@@ -102,8 +104,6 @@ class ChapterTasks:
         if not isinstance(samples,list) or len(samples)!=96*64*4 or any(type(n) is not int or not 0<=n<=255 for n in samples):raise ValueError('閱讀器畫面比對資料無效')
         if not all(type(payload.get(k)) is int and 128<=payload[k]<=8192 for k in ('width','height')):raise ValueError('閱讀器顯示尺寸無效')
         raw=dict(image=payload.get('image'),native_source=payload.get('native_source'),page_identity=identity)
-        size=len(packed(raw).encode())
-        if task['bytes']+size>MAX_CHAPTER_BYTES:raise ValueError('整話原圖已超過記憶體容量，請使用逐頁翻譯')
         decoded=decode_native(raw['native_source'],identity,decode_image)
         if not decoded:raise ValueError('整話翻譯需要閱讀器原圖')
         self._progress(task,'ocr',f"正在辨識整話文字（{position}/{len(task['positions'])}）")
@@ -113,10 +113,16 @@ class ChapterTasks:
         metadata=dict(position=position,width=payload['width'],height=payload['height'],source_pages=[p['index'] for p in identity['pages']],
             sample_b64=base64.b64encode(bytes(samples)).decode(),page_identity={k:v for k,v in identity.items() if k!='chapter_order'})
         if isinstance(payload.get('surface_regions'),list) and len(payload['surface_regions'])<=2:metadata['surface_regions']=deepcopy(payload['surface_regions'])
-        frame=dict(position=position,payload=raw,identity=identity,analysis=analysis,preview=preview,source_digest=decoded['_native_digest'],metadata=metadata)
-        self._check(task)
-        self.store.frame(identifier,position,identity,decoded['_native_digest'],analysis)
-        task['frames'][position]=frame;task['bytes']+=size
+        cache=task['sources']
+        try:
+            cache.put_source(position,raw);cache.put_preview(position,preview)
+            frame=dict(position=position,identity=identity,analysis=analysis,preview=lambda:cache.preview(position),preview_size=len(preview),source_digest=decoded['_native_digest'],metadata=metadata)
+            self._check(task)
+            self.store.frame(identifier,position,identity,decoded['_native_digest'],analysis)
+        except BaseException:
+            cache.discard('source',position);cache.discard('preview',position)
+            raise
+        task['frames'][position]=frame
         return self.status(identifier)
 
     def enqueue_upload(self,identifier,payload):
@@ -165,7 +171,8 @@ class ChapterTasks:
             self._check(task);task['context']=context;task['usage']=usage
             task.update(state='ready',message='整話共同參考已完成，正在逐頁翻譯與保存')
             self.store.update(task['id'],'ready',task['message'],context,usage)
-            for frame in frames:frame.pop('preview',None)
+            for frame in frames:
+                frame.pop('preview',None);task['sources'].discard('preview',frame['position'])
         except Exception as error:
             state='canceled' if task['event'].is_set() or isinstance(error,GeminiCancelled) else 'error'
             message=str(error) if isinstance(error,(GeminiError,TranslationError)) else '整話理解未完成，請檢查模型與連線後重新開始'
@@ -179,6 +186,7 @@ class ChapterTasks:
         return dict(id=identifier,book_ref=run['book_ref'],state=run['state'],message=run['message'],
             uploaded_frames=len(frames),total_frames=len(task['positions']) if task else 0,
             source_pages=sum(len(f['identity']['pages']) for f in frames.values()),translated_pages=translated,
+            source_cache=task['sources'].status() if task else None,
             gemini_tokens=sum(u.get('usage',{}).get('totalTokenCount',0) for u in run['usage']))
 
     def frames(self,identifier):
@@ -188,7 +196,7 @@ class ChapterTasks:
     def source(self,identifier,position):
         task=self._task(identifier)
         if not task.get('context') or position not in task['frames']:raise ValueError('整話翻譯尚未備妥')
-        return deepcopy(task['frames'][position]['payload'])
+        payload=task['sources'].source(position);self._check(task);return payload
 
     def resolve(self,identifier,mode,settings):
         run=self.store.load(identifier);identity=settings.get('page_identity');options=run['options']
@@ -237,7 +245,7 @@ class ChapterTasks:
     def cancel(self,identifier):
         task=self.tasks.pop(identifier,None)
         if task:
-            task['event'].set();task['frames'].clear()
+            task['event'].set();task['sources'].close();task['frames'].clear()
             try:
                 if self.store.load(identifier)['state']!='done':self.store.update(identifier,'canceled','整話處理已停止，已完成的逐頁紀錄保留')
             except ValueError:pass # The work may just have been deleted.
