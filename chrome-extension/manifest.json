@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "漫畫翻譯",
-  "version": "0.26.0",
+  "version": "0.26.1",
   "description": "擷取目前可見的漫畫，使用本機偵測、OCR、消字與排字，並覆蓋回原位置。",
   "minimum_chrome_version": "116",
   "permissions": ["activeTab", "scripting", "storage", "nativeMessaging"],

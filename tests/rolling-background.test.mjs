@@ -45,7 +45,12 @@ function harness(connection={}, {sparseOverlay=false,nativeSources=false,bookRef
     storage:{session:{async set(value){Object.assign(saved,structuredClone(value));},async get(key){return key===null?structuredClone(saved):{[key]:saved[key]};},async remove(key){delete saved[key];}}},
     tabs:{async sendMessage(id,message){messages.push({id,message});if(message.type==='comic:reader:prepare')return {frame:frame(current),book_ref};return {ok:true};}},
     scripting:{async executeScript(request){
-      if(request.files){if(request.files.includes('reader-content.js'))assert.ok(request.files.includes('floating-panel.js')&&request.files.indexOf('floating-panel.js')<request.files.indexOf('reader-content.js'),'Load shared controls before automatic reader');return [];}
+      if(request.files){
+        // Chrome rejects an entire executeScript call when any path repeats.
+        const duplicate=request.files.find((file,i)=>request.files.indexOf(file)!==i);
+        if(duplicate)throw Error("Duplicate file specified: '"+duplicate+"'.");
+        if(request.files.includes('reader-content.js'))assert.ok(request.files.includes('floating-panel.js')&&request.files.indexOf('floating-panel.js')<request.files.indexOf('reader-content.js'),'Load shared controls before automatic reader');return [];
+      }
       if(request.args){const input=request.args[0];if(input.include_native)assert.equal(input.anchor_position,current);const positions=Array.from({length:input.count+1},(_,i)=>input.position+i*2);
         return [{result:{book_ref,positions,frames:positions.filter(p=>p===input.position||!input.known_positions?.includes(p)).map(p=>{const value=frame(p);if(!input.include_native)delete value.native_source;return value;}),native:{ready:true,...(nativeSources?{native_pages:true}:{})}}}];}
       return [{result:{frame:frame(current),book_ref}}];
@@ -77,6 +82,13 @@ test('Kadocomi uses shared automatic jobs, native source refill and worker resto
   h.api.ahead.clear();await h.api.restoreAhead(kadoTab);
   assert.ok((await h.state.queue.view({page_id:'3',sample:h.frame(3).sample})).image);
   assert.ok(!JSON.stringify(h.saved).includes('native-private'));
+});
+
+test('failure before the reader panel is installed displays a page notice and is retained for the popup',async()=>{
+  const h=harness({reader_prefetch:false,bookwalker_prefetch:false});await h.api.startAhead(tab,options);
+  assert.ok(h.state.error);assert.equal(h.saved.lastError,h.state.error);
+  assert.ok(h.messages.some(({message})=>message.type==='comic:startup-error'&&message.text===h.state.error));
+  assert.ok(!h.calls.some(c=>c.path==='/api/jobs'));
 });
 
 test('automatic reading fetches sparse overlays for current and prefetched pages',async()=>{

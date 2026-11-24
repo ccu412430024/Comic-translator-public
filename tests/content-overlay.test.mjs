@@ -56,6 +56,22 @@ test('clicking an unrelated website button preserves the translated canvas and t
   assert.equal((await h.send({type:'comic:status',token:ticket.token,text:'仍在原頁'})).current,true);
   assert.equal(h.sent.length,0);
 });
+
+test('startup failures display a notice without requiring capture setup or a page watcher',async()=>{
+  const h=harness();delete h.context.ComicReaderPageWatch;
+  const reply=await h.send({type:'comic:startup-error',text:'閱讀器啟動失敗，請重新開啟插件。'});
+  assert.equal(reply.current,true);assert.equal(h.host().style.visibility,'visible');
+  assert.equal(h.host().shadow.children.find(n=>n.tagName==='P').textContent,'閱讀器啟動失敗，請重新開啟插件。');
+  const host=h.host();h.click(new h.Element('button'));h.tick();assert.equal(h.host(),host);
+  assert.equal(h.sent.length,0);
+});
+
+test('an early startup failure updates the notice while preserving an existing valid translation',async()=>{
+  const h=harness();await h.rendered();const host=h.host(),canvas=host.shadow.children.find(n=>n.tagName==='CANVAS');
+  await h.send({type:'comic:startup-error',text:'新翻譯尚未開始'});
+  assert.equal(h.host(),host);assert.ok(host.shadow.children.includes(canvas));
+  assert.equal(host.shadow.children.find(n=>n.tagName==='P').textContent,'新翻譯尚未開始');
+});
 test('switching tabs preserves the translation when the manga stays unchanged',async()=>{
   const h=harness();await h.rendered();const original=h.host();h.visibility(true);h.tick();h.visibility(false);
   assert.equal(h.host(),original);

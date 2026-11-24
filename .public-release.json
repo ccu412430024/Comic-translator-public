@@ -1,6 +1,6 @@
 {
   "format": "comic-public-snapshot-v1",
-  "version": "0.26.0",
+  "version": "0.26.1",
   "license": "unspecified",
   "files": [
     {
@@ -33,7 +33,7 @@
     },
     {
       "path": "CHANGELOG.md",
-      "sha256": "f2f9b85e11b898b3a8f49011d379e4a268f73d8a99431072807d335ee53c0c49"
+      "sha256": "353320ab0abfb3c7e033a879b11bd785146bd3ecce60596710a8194a60dd9213"
     },
     {
       "path": "DISTRIBUTION.md",
@@ -41,7 +41,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "1b7169d42615a1d96cbfd7447f18db1d9bdd4ed5385f7149516673d138974d46"
+      "sha256": "9261bb0a210518a5b0c97bb2337be1b38886a91beaca8c554719251378f10466"
     },
     {
       "path": "SECURITY.md",
@@ -53,11 +53,11 @@
     },
     {
       "path": "chrome-extension/README.md",
-      "sha256": "36a6ee1a3d5f8599d2a34d33ed1ab90734de1e2ffecf8b3f5d2beed70c29f56d"
+      "sha256": "4270dfb46b126643904a9487af2ea131d7243f6c07d88bf16f6f90bed3bec4bb"
     },
     {
       "path": "chrome-extension/background.js",
-      "sha256": "e21ce7ee21a8d8d0f414614bb10a7ce453c31cb2a4ee3fa1b1e76f545b162a2e"
+      "sha256": "433984e7c13a64469cca40a053c6890d5b213a9e6d197aef58d1fbd44cb5f265"
     },
     {
       "path": "chrome-extension/book-context.js",
@@ -89,7 +89,7 @@
     },
     {
       "path": "chrome-extension/content.js",
-      "sha256": "17fca8d14fda12b7a5ee4f961d8c3fdc951d967b3a8dcc359bb3cd8414acfebf"
+      "sha256": "fddb3fc1eb318e5bcbb917267dc01ad685eb14c1228495d67d36622068ba577d"
     },
     {
       "path": "chrome-extension/floating-panel.js",
@@ -117,7 +117,7 @@
     },
     {
       "path": "chrome-extension/manifest.json",
-      "sha256": "47287941e8b4a88aa084627164c5341473fc2ec71b5af33ffd7abf9968b1feb8"
+      "sha256": "38d9cf6f4562b74deeb0019ead9723ac9f3273c03390873826e03ae0ab7cd0a2"
     },
     {
       "path": "chrome-extension/model-picker.js",
@@ -581,7 +581,7 @@
     },
     {
       "path": "tests/content-overlay.test.mjs",
-      "sha256": "c35baaa8e0b88c168fdfdd41aaab75719b59584283c1deb54b30dd14a18b75ec"
+      "sha256": "25212e25b44bb5b7da41946f5ccf1582289b9150b9e26fe4d2f9577558aa46ca"
     },
     {
       "path": "tests/extension.test.mjs",
@@ -637,7 +637,7 @@
     },
     {
       "path": "tests/rolling-background.test.mjs",
-      "sha256": "120ea65141c6c50275b5e8f5da977bcdc0b4488b90a067212f97e2dfaeab303c"
+      "sha256": "6a69787842bc47b1f85e6f66acf754d0b38a4771b904c302e0fd91b4f57224ec"
     },
     {
       "path": "tests/settings-ui.smoke.mjs",

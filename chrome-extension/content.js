@@ -56,6 +56,10 @@
       })();return true;
     }
     if(message.type==="comic:clear"){clear();sendResponse({ok:true});return;}
+    if(message.type==="comic:startup-error"){
+      checkPage();if(!host?.isConnected){clear();snapshot=state();}
+      status(message.text||"翻譯無法開始，請重新開啟插件查看設定。");sendResponse({current:true});return;
+    }
     const valid=current(message.token);
     if(message.type==="comic:status"){if(valid)status(message.text);sendResponse({current:!!valid});return;}
     if(message.type==="comic:check"){

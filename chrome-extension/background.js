@@ -14,8 +14,17 @@ import "./readers/kadocomi.js";
 const platformFiles=["readers/registry.js","readers/bookwalker.js","readers/pixiv.js","readers/ichicomi.js","readers/kadocomi-meta.js","readers/kadocomi.js"];
 async function installReader(tabId,url,watch=false){
   const adapter=globalThis.ComicReaders.match(url);if(!adapter)throw new Error("此平台尚未支援自動預翻譯。");
-  await chrome.scripting.executeScript({target:{tabId},files:[...platformFiles,"book-context.js",...adapter.readerFiles,"reader-runtime.js",...(watch?["native-layer.js","floating-panel.js","reader-content.js"]:[])]});
+  await chrome.scripting.executeScript({target:{tabId},files:[...new Set([...platformFiles,"book-context.js",...adapter.readerFiles,"reader-runtime.js",...(watch?["native-layer.js","floating-panel.js","reader-content.js"]:[])])]});
   return adapter;
+}
+async function startupError(tabId,text,isCurrent=()=>true){
+  if(!isCurrent())return;
+  await chrome.storage.session.set({lastError:text}).catch(()=>{});
+  if(!isCurrent())return;
+  try{
+    await chrome.scripting.executeScript({target:{tabId},files:["floating-panel.js","content.js"]});
+    if(isCurrent())await notify(tabId,{type:"comic:startup-error",text});
+  }catch{} // The popup still reports failures when the tab cannot be injected.
 }
 const localService=globalThis.ComicLocalService?.create({runtime:chrome.runtime,fetch});
 async function ensureLocalService(){return localService?localService.ensure():null;}
@@ -211,6 +220,7 @@ async function startAhead(tab,options){
   const descriptor=globalThis.ComicReaders.match(tab.url);
   const state={id:crypto.randomUUID(),tabId:tab.id,adapter:descriptor?.id,queue:null,canceled:false,options};ahead.set(tab.id,state);
   try{
+    await chrome.storage.session.remove("lastError");
     const settings=await api("/api/settings");
     if(state.canceled)return;
     const supportsPrefetch=settings.reader_prefetch===true||descriptor?.id==="bookwalker"&&settings.bookwalker_prefetch&&(settings.bookwalker_prefetch_version||1)>=2;
@@ -223,6 +233,7 @@ async function startAhead(tab,options){
     await installReader(tab.id,tab.url,true);
     await notify(tab.id,{type:"comic:clear"});
     const ticket=await notify(tab.id,{type:"comic:reader:prepare",run_id:state.id});
+    state.readerReady=!!ticket;
     if(ticket?.error)throw new Error(ticket.error);
     if(!ticket?.frame||ticket.book_ref!==options.book_ref)throw new Error("書籍已變更，請重新選擇作品。");
     state.payload={mode:options.mode,ocr_model:options.ocr_model||"base",translator:options.translator,model:options.model||settings.model,cleaning:options.cleaning||"standard",layout:options.layout||"contour",work_id:options.work_id||"",segment_id:options.segment_id||"",force_translation:!!options.force_translation,catalogue_id:options.catalogue_id||"",catalogue_epoch:options.catalogue_epoch||"",gpu_epoch:settings.gpu_epoch||0,
@@ -235,7 +246,7 @@ async function startAhead(tab,options){
     if(state.canceled)return;
     state.queue=aheadQueue(tab,state,prepared);state.rebasing=false;
     await state.queue.start();
-  }catch(error){if(!state.canceled){const text=/尚未接上閱讀器/.test(error.message)?"請正常翻一個畫面，接上閱讀器後會自動開始。":error.message||"預翻譯失敗。";if(state.payload){state.notice=text;state.rebaseRetryAt=Date.now()+2500;}else state.error=text;state.calibration=error.calibration||state.calibration;const probePath=globalThis.ComicReaders.get(state.adapter)?.probePath;if(error.comparison&&probePath)await api(probePath,error.comparison).catch(()=>{});await reportAhead(state);await notify(tab.id,{type:"comic:reader:status",run_id:state.id,text});}}
+  }catch(error){if(!state.canceled){const text=/尚未接上閱讀器/.test(error.message)?"請正常翻一個畫面，接上閱讀器後會自動開始。":error.message||"預翻譯失敗。";if(state.payload){state.notice=text;state.rebaseRetryAt=Date.now()+2500;}else state.error=text;state.calibration=error.calibration||state.calibration;const probePath=globalThis.ComicReaders.get(state.adapter)?.probePath;if(error.comparison&&probePath)await api(probePath,error.comparison).catch(()=>{});if(!state.readerReady)await startupError(tab.id,text,()=>!state.canceled&&ahead.get(tab.id)===state);else await notify(tab.id,{type:"comic:reader:status",run_id:state.id,text});await reportAhead(state);}}
   finally{state.rebasing=false;}
 }
 async function run(tab,options){
