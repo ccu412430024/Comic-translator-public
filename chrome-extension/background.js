@@ -9,7 +9,9 @@ import "./readers/registry.js";
 import "./readers/bookwalker.js";
 import "./readers/pixiv.js";
 import "./readers/ichicomi.js";
-const platformFiles=["readers/registry.js","readers/bookwalker.js","readers/pixiv.js","readers/ichicomi.js"];
+import "./readers/kadocomi-meta.js";
+import "./readers/kadocomi.js";
+const platformFiles=["readers/registry.js","readers/bookwalker.js","readers/pixiv.js","readers/ichicomi.js","readers/kadocomi-meta.js","readers/kadocomi.js"];
 async function installReader(tabId,url,watch=false){
   const adapter=globalThis.ComicReaders.match(url);if(!adapter)throw new Error("此平台尚未支援自動預翻譯。");
   await chrome.scripting.executeScript({target:{tabId},files:[...platformFiles,"book-context.js",...adapter.readerFiles,"reader-runtime.js",...(watch?["native-layer.js","floating-panel.js","reader-content.js"]:[])]});

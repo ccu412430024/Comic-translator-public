@@ -120,7 +120,7 @@ $("diagnose-reader").addEventListener("click",async()=>{
   try{
     const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
     if(!tab?.id)throw new Error("請先開啟 BookWalker 閱讀頁。");
-    await chrome.scripting.executeScript({target:{tabId:tab.id},files:["readers/registry.js","readers/bookwalker.js","readers/pixiv.js","readers/ichicomi.js","book-context.js","bookwalker-reader.js"]});
+    await chrome.scripting.executeScript({target:{tabId:tab.id},files:["readers/registry.js","readers/bookwalker.js","readers/pixiv.js","readers/ichicomi.js","readers/kadocomi-meta.js","readers/kadocomi.js","book-context.js","bookwalker-reader.js"]});
     const results=await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>globalThis.ComicBookWalker.diagnose()});
     const report=results[0]?.result;
     if(!report?.supported)throw new Error(report?.reason||"無法讀取閱讀器結構。");
@@ -220,7 +220,7 @@ $("enable-reader-worker").addEventListener("click",async()=>{
       [activeTab]=await chrome.tabs.query({active:true,currentWindow:true});
       bookContext=ComicBookContext.fromMetadata(activeTab?.title,activeTab?.url);
       if(activeTab?.id&&/^https?:/.test(activeTab.url||"")){
-        try{await chrome.scripting.executeScript({target:{tabId:activeTab.id},files:["readers/registry.js","readers/bookwalker.js","readers/pixiv.js","readers/ichicomi.js","book-context.js"]});const result=await chrome.scripting.executeScript({target:{tabId:activeTab.id},func:()=>globalThis.ComicBookContext.read(document,location.href)});if(result[0]?.result)bookContext=result[0].result;}catch{}
+        try{await chrome.scripting.executeScript({target:{tabId:activeTab.id},files:["readers/registry.js","readers/bookwalker.js","readers/pixiv.js","readers/ichicomi.js","readers/kadocomi-meta.js","readers/kadocomi.js","book-context.js"]});const result=await chrome.scripting.executeScript({target:{tabId:activeTab.id},func:async()=>await (globalThis.ComicBookContext.readAsync?.(document,location.href)??globalThis.ComicBookContext.read(document,location.href))});if(result[0]?.result)bookContext=result[0].result;}catch{}
       }
       if(bookContext.ref){const saved=await chrome.storage.local.get("comicWorkBindings");binding=saved.comicWorkBindings?.[bookContext.ref]||{};}
       else if(activeTab?.id){const saved=await chrome.storage.session.get("comicWorkTab-"+activeTab.id);binding=saved["comicWorkTab-"+activeTab.id]||{};}

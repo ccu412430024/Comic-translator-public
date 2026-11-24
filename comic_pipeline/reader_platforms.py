@@ -6,13 +6,16 @@ PIXIV_EPISODE = r"pixiv:episode:[1-9][0-9]{0,11}"
 PIXIV_WORK = r"pixiv:work:[1-9][0-9]{0,11}"
 ICHICOMI_EPISODE = r"ichicomi:episode:[1-9][0-9]{0,19}"
 ICHICOMI_WORK = r"ichicomi:work:[1-9][0-9]{0,19}"
-READER_REF = re.compile(rf"(?:{BOOKWALKER}|{PIXIV_EPISODE}|{ICHICOMI_EPISODE})")
-CATALOGUE_REF = re.compile(rf"(?:{BOOKWALKER}|{PIXIV_WORK}|{ICHICOMI_WORK})")
-PLATFORMS = ("bookwalker", "pixiv", "ichicomi")
+KADOCOMI_CODE = r"KC_[0-9]{16}_E"
+KADOCOMI_EPISODE = rf"kadocomi:episode:{KADOCOMI_CODE}"
+KADOCOMI_WORK = r"kadocomi:work:KC_[0-9]{6}_S"
+READER_REF = re.compile(rf"(?:{BOOKWALKER}|{PIXIV_EPISODE}|{ICHICOMI_EPISODE}|{KADOCOMI_EPISODE})")
+CATALOGUE_REF = re.compile(rf"(?:{BOOKWALKER}|{PIXIV_WORK}|{ICHICOMI_WORK}|{KADOCOMI_WORK})")
+PLATFORMS = ("bookwalker", "pixiv", "ichicomi", "kadocomi")
 
 
 def chapter_ref(ref):
-    return isinstance(ref, str) and re.fullmatch(rf"(?:{PIXIV_EPISODE}|{ICHICOMI_EPISODE})", ref) is not None
+    return isinstance(ref, str) and re.fullmatch(rf"(?:{PIXIV_EPISODE}|{ICHICOMI_EPISODE}|{KADOCOMI_EPISODE})", ref) is not None
 
 
 def platform_id(ref):
@@ -25,6 +28,8 @@ def platform_id(ref):
         return "pixiv"
     if re.fullmatch(rf"(?:{ICHICOMI_EPISODE}|{ICHICOMI_WORK})", ref):
         return "ichicomi"
+    if re.fullmatch(rf"(?:{KADOCOMI_EPISODE}|{KADOCOMI_WORK})", ref):
+        return "kadocomi"
     return ""
 
 

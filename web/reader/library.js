@@ -8,7 +8,7 @@ const date=value=>value?new Date(value*1000).toLocaleString("zh-TW",{hour12:fals
 const size=value=>value>1048576?(value/1048576).toFixed(1)+" MB":Math.round(value/1024)+" KB";
 function memoryPageLabel(page){
   const source=page.source_page;if(!source)return "記憶頁 "+page.seq;
-  const reader=/^(pixiv|ichicomi):episode:/.test(source.book_ref)?ComicLibraryPlatforms.labels[ComicLibraryPlatforms.fromRef(source.book_ref)]+" · "+(source.chapter_title||"章節 ID "+source.book_ref.split(":").at(-1)):"BookWalker";
+  const reader=/^(pixiv|ichicomi|kadocomi):episode:/.test(source.book_ref)?ComicLibraryPlatforms.labels[ComicLibraryPlatforms.fromRef(source.book_ref)]+" · "+(source.chapter_title||"章節 ID "+source.book_ref.split(":").at(-1)):"BookWalker";
   return reader+" · 原始頁序 "+(source.index+1);
 }
 function message(value,error=false){$("message").hidden=!value;$("message").textContent=value;$("message").classList.toggle("error",error);}
@@ -53,7 +53,7 @@ async function openWork(id,{check=true}={}){
   try{const result=await api("/api/library/"+encodeURIComponent(id));if(serial!==ticket)return;work=result;dirty=false;page=null;segment=result.segments.some(s=>s.id===segment)?segment:result.current_segment;pageOffset=0;history.replaceState(null,"",`/library?work=${encodeURIComponent(id)}`);renderBooks();await renderWork();}
   finally{if(serial===ticket)$("content").setAttribute("aria-busy","false");}
 }
-function empty(){storyEditor?.dispose();storyEditor=null;work=null;$("content").innerHTML='<div class="empty"><span class="empty-icon" aria-hidden="true">冊</span><h2>從第一部作品開始</h2><p>在插件開啟 BookWalker、pixivコミック 或一迅プラス 時，會按平台與閱讀器書名建立分類。不同平台的同名作品分開保存。<br>也可以先手動新增作品，整理人物、用語與翻譯指示。</p><button class="primary" data-action="create">新增作品</button></div>';$("content").setAttribute("aria-busy","false");history.replaceState(null,"","/library");renderBooks();}
+function empty(){storyEditor?.dispose();storyEditor=null;work=null;$("content").innerHTML='<div class="empty"><span class="empty-icon" aria-hidden="true">冊</span><h2>從第一部作品開始</h2><p>在插件開啟 BookWalker、pixivコミック、一迅プラス 或カドコミ 時，會按平台與閱讀器書名建立分類。不同平台的同名作品分開保存。<br>也可以先手動新增作品，整理人物、用語與翻譯指示。</p><button class="primary" data-action="create">新增作品</button></div>';$("content").setAttribute("aria-busy","false");history.replaceState(null,"","/library");renderBooks();}
 async function renderWork(){
   storyEditor?.dispose();storyEditor=null;
   if(!work)return empty();

@@ -69,8 +69,8 @@ def source_page_data(row, chapters=None):
     chapter=(chapters or {}).get(physical["book_ref"]) if physical else None
     if chapter:
         item["reader_position"]=dict(series_ref=chapter["series_ref"],chapter_index=chapter["ordinal"],
-            chapter_id=int(physical["book_ref"].split(":")[-1]),page_index=physical["index"],
-            source="official-list" if chapter["ordinal"] is not None else "numeric-id-fallback")
+            chapter_id=(physical["book_ref"].split(":")[-1] if physical["book_ref"].startswith("kadocomi:") else int(physical["book_ref"].split(":")[-1])),page_index=physical["index"],
+            source="official-list" if chapter["ordinal"] is not None else "unavailable" if physical["book_ref"].startswith(("kadocomi:","ichicomi:")) else "numeric-id-fallback")
     for index, block in enumerate(item["dialogue"]):
         block["evidence_id"] = item["page_id"]+":dialogue:"+str(index+1)
     observations = item["observations"]
@@ -166,7 +166,8 @@ def outline_prompt(work, previous, pages, length):
         "relationships, chronology, causal links or new facts; do not infer visual events absent from the text. "
         "seq/page_id indicate reading capture order, NOT story chronology. Where reader_position is supplied, "
         "prefer official-list chapter_index then page_index within the same series_ref; numeric chapter IDs are "
-        "only a fallback. A newly supplied page may occur BEFORE the previous outline's events. "
+        "only a fallback when explicitly labelled numeric-id-fallback. Opaque chapter codes have no numeric chronology. "
+        "A newly supplied page may occur BEFORE the previous outline's events. "
         "Existing name mappings are terminology preferences, not plot evidence. Use no outside knowledge or unread events. "
         "A legacy draft can contain verbose excerpts: condense it into plot, without treating its details as new evidence. "
         "Each section must cite 1–12 supplied evidence IDs. Cite outline:previous for retained earlier events, and actual "

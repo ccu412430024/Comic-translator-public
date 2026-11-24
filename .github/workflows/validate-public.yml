@@ -43,3 +43,7 @@ jobs:
         run: node --test tests/extension.test.mjs tests/content-overlay.test.mjs tests/reader-content.test.mjs tests/read-ahead.test.mjs tests/rolling-background.test.mjs
       - name: Native page transport and platform adapters
         run: node --test tests/native-resolution.test.mjs tests/bookwalker-native.test.mjs tests/pixiv-reader.test.mjs
+      - name: Kadocomi metadata, images and platform isolation
+        run: node --test tests/kadocomi-reader.test.mjs tests/library-platforms.test.mjs
+      - name: Kadocomi official chronology and story outlines
+        run: python -m unittest discover -s tests -p test_kadocomi_chronology.py -v

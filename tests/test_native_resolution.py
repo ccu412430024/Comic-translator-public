@@ -99,10 +99,10 @@ class NativeResolutionTests(unittest.TestCase):
             with self.assertRaises(ValueError):decode_native(dict(self.bundle,pages=pages),page_identity(),decode_image)
 
     def test_all_reader_platforms_advertise_and_accept_native_page_inputs(self):
-        refs=['bookwalker:11111111-2222-4333-8444-555555555555','pixiv:episode:12345',page_identity()['book_ref']]
+        refs=['bookwalker:11111111-2222-4333-8444-555555555555','pixiv:episode:12345',page_identity()['book_ref'],'kadocomi:episode:KC_0000010000000001_E']
         service=ReaderService(ReaderProcessor(NativeEngine(),lambda *_:Translator()))
         self.addCleanup(service.close)
-        self.assertEqual(set(service.settings()['native_resolution']['platforms']),{'bookwalker','pixiv','ichicomi'})
+        self.assertEqual(set(service.settings()['native_resolution']['platforms']),{'bookwalker','pixiv','ichicomi','kadocomi'})
         for ref in refs:
             identity=dict(page_identity(),book_ref=ref)
             with self.subTest(platform=ref.split(':')[0]):

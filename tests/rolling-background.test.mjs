@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 const root=new URL('../chrome-extension/',import.meta.url);
-for(const file of ['readers/registry.js','readers/bookwalker.js','readers/pixiv.js'])new Function(await readFile(new URL('../chrome-extension/'+file,import.meta.url),'utf8'))();
+for(const file of ['readers/registry.js','readers/bookwalker.js','readers/pixiv.js','readers/kadocomi-meta.js','readers/kadocomi.js'])new Function(await readFile(new URL('../chrome-extension/'+file,import.meta.url),'utf8'))();
 
 new Function(await readFile(new URL('gemini-connection.js',root),'utf8'))();
 const compose=(await readFile(new URL('bookwalker-compose.js',root),'utf8')).replace('"./frame-utils.js"',JSON.stringify(new URL('frame-utils.js',root).href));
@@ -14,7 +14,8 @@ const source=(await readFile(new URL('background.js',root),'utf8')).replace(/^im
 const cid='11111111-2222-4333-8444-555555555555',book_ref='bookwalker:'+cid;
 const tab={id:7,windowId:1,url:'https://viewer.bookwalker.jp/03/30/viewer.html?cid='+cid};
 
-function harness(connection={}, {sparseOverlay=false,nativeSources=false}={}){
+function harness(connection={}, {sparseOverlay=false,nativeSources=false,bookRef=book_ref}={}){
+  const book_ref=bookRef;
   let current=1,sequence=0,branches=0,blocked=null;
   const calls=[],messages=[],saved={},jobs=new Map();
   const pixels=(tag,width=96,height=64)=>new Uint8ClampedArray(width*height*4).fill(tag);
@@ -25,7 +26,7 @@ function harness(connection={}, {sparseOverlay=false,nativeSources=false}={}){
     if(url.startsWith('data:'))return {async blob(){return png(Number(url.match(/page-(\d+)/)[1]));}};
     const path=url.replace('http://127.0.0.1:8765',''),data=options?.body?JSON.parse(options.body):undefined;
     calls.push({path,data});
-    if(path==='/api/settings')return response({bookwalker_prefetch:true,bookwalker_prefetch_version:2,prefetch_parallelism_max:5,prefetch_count_max:5,has_gemini_key:true,model:'gemini-test',gpu_epoch:4,native_resolution:{platforms:["bookwalker","pixiv","ichicomi"]},...connection});
+    if(path==='/api/settings')return response({reader_prefetch:true,reader_platforms:['bookwalker','pixiv','ichicomi','kadocomi'],bookwalker_prefetch:true,bookwalker_prefetch_version:2,prefetch_parallelism_max:5,prefetch_count_max:5,has_gemini_key:true,model:'gemini-test',gpu_epoch:4,native_resolution:{platforms:["bookwalker","pixiv","ichicomi","kadocomi"]},...connection});
     if(path==='/api/gpu/release')return response({state:'releasing',gpu_epoch:5});
     if(path==='/api/reader-diagnostics')return response({});
     if(path==='/api/prefetch')return response({id:'branch-'+(++branches)});
@@ -61,6 +62,20 @@ test('native source atlases travel with foreground and future jobs but never ent
   assert.equal(uploads.length,3);
   assert.deepEqual(uploads.map(c=>c.data.native_source.image),['native-private-page-1','native-private-page-3','native-private-page-5']);
   assert.ok(h.state.queue.frames.every(f=>!f.native_source));
+  assert.ok(!JSON.stringify(h.saved).includes('native-private'));
+});
+
+test('Kadocomi uses shared automatic jobs, native source refill and worker restoration',async()=>{
+  const book='kadocomi:episode:KC_0000010000000001_E',kadoTab={...tab,url:'https://comic-walker.com/detail/KC_000001_S/episodes/KC_0000010000000001_E?episodeType=first'};
+  const h=harness({}, {bookRef:book,nativeSources:true,sparseOverlay:true});
+  await h.api.startAhead(kadoTab,{...options,book_ref:book});
+  assert.equal(h.state.adapter,'kadocomi');
+  const foreground=h.calls.find(c=>c.path==='/api/jobs').data;
+  assert.equal(foreground.page_identity.book_ref,book);assert.ok(foreground.native_source);
+  h.current=3;await h.state.queue.view({page_id:'3',sample:h.frame(3).sample});await h.state.queue.refilling;await h.state.queue.start();
+  assert.deepEqual(h.state.queue.windowPositions,[3,5,7]);
+  h.api.ahead.clear();await h.api.restoreAhead(kadoTab);
+  assert.ok((await h.state.queue.view({page_id:'3',sample:h.frame(3).sample})).image);
   assert.ok(!JSON.stringify(h.saved).includes('native-private'));
 });
 

@@ -1,6 +1,6 @@
 {
   "format": "comic-public-snapshot-v1",
-  "version": "0.25.8",
+  "version": "0.26.0",
   "license": "unspecified",
   "files": [
     {
@@ -25,7 +25,7 @@
     },
     {
       "path": ".github/workflows/validate-public.yml",
-      "sha256": "b4ad05f237e9673dba31c67771e66bf818665fa46aff47386cbcd26747e0c626"
+      "sha256": "d0b5e25ff87e165024a81a9f3c1308dab80bee6e39c587f9625444be9ac3a1a0"
     },
     {
       "path": ".gitignore",
@@ -33,7 +33,7 @@
     },
     {
       "path": "CHANGELOG.md",
-      "sha256": "7eecbbdce575f3081d522cc9042bf46788eff5cff50cb62635805507085ceb1c"
+      "sha256": "f2f9b85e11b898b3a8f49011d379e4a268f73d8a99431072807d335ee53c0c49"
     },
     {
       "path": "DISTRIBUTION.md",
@@ -41,7 +41,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "d03fcb165ba8b57ba2674b95bab52874f14ba1f7dc28cc8754eb8fcf679319da"
+      "sha256": "1b7169d42615a1d96cbfd7447f18db1d9bdd4ed5385f7149516673d138974d46"
     },
     {
       "path": "SECURITY.md",
@@ -53,15 +53,15 @@
     },
     {
       "path": "chrome-extension/README.md",
-      "sha256": "e20c58cb7bac710fd4b96064597a3e3f485c778f1b4465331c33bc1cb1987ea7"
+      "sha256": "36a6ee1a3d5f8599d2a34d33ed1ab90734de1e2ffecf8b3f5d2beed70c29f56d"
     },
     {
       "path": "chrome-extension/background.js",
-      "sha256": "1dd9fe7e60d9bc15d413629d2b55c48eda31ce97b7c116bf31b9932c736bc5a1"
+      "sha256": "e21ce7ee21a8d8d0f414614bb10a7ce453c31cb2a4ee3fa1b1e76f545b162a2e"
     },
     {
       "path": "chrome-extension/book-context.js",
-      "sha256": "6fed1484d1328d62b4dee33324cee02bfa5e9b8152b76da3fa8c5d47d691bf6f"
+      "sha256": "4a43551ffea01b4025a2f87571d69f77fef23865d679a8766355a623b6fad255"
     },
     {
       "path": "chrome-extension/bookwalker-compose.js",
@@ -109,7 +109,7 @@
     },
     {
       "path": "chrome-extension/library-platforms.js",
-      "sha256": "4cec029e14f7eee1c697c54d891b11a57e60d5140be36b2ce81a0a90f9b8c56b"
+      "sha256": "6a8f04d9e6fcc49191c9c1ff66c16923f7e3a609fa6549db67193a4badcd10f8"
     },
     {
       "path": "chrome-extension/local-service.js",
@@ -117,7 +117,7 @@
     },
     {
       "path": "chrome-extension/manifest.json",
-      "sha256": "d3dc49d7c32cb23c1692e105a145e57b5858ac46611a0db2eb18c4ccb20b6efa"
+      "sha256": "47287941e8b4a88aa084627164c5341473fc2ec71b5af33ffd7abf9968b1feb8"
     },
     {
       "path": "chrome-extension/model-picker.js",
@@ -141,11 +141,11 @@
     },
     {
       "path": "chrome-extension/popup.html",
-      "sha256": "7e67378e2c1afed729c4d994c0b02d1697f993a1d3f4e32b0bf0397dd647674d"
+      "sha256": "b791ffe33f9d0cab54e331e8eb430a784f36c2053b9f8760627f8c3f867eb0c6"
     },
     {
       "path": "chrome-extension/popup.js",
-      "sha256": "a400c3f8c57fd8788b5fe29186a65e2627e66ca16649a5754842f0f50eab439b"
+      "sha256": "9d229e683af397632dba992631e00f80fb86738f4638c160a7fdfb750dec0aaa"
     },
     {
       "path": "chrome-extension/read-ahead.js",
@@ -182,6 +182,26 @@
     {
       "path": "chrome-extension/readers/ichicomi.js",
       "sha256": "4dea7aed21559b905f41a0480e4247e1c25d7a2cac0601fcc203532237b8fa42"
+    },
+    {
+      "path": "chrome-extension/readers/kadocomi-image.js",
+      "sha256": "773d192b3270590447d1c6506d917562784505bc71c9a4b8d1cfa695b23855f2"
+    },
+    {
+      "path": "chrome-extension/readers/kadocomi-meta.js",
+      "sha256": "1880a044bc56abc363c4abcd1c7f129887dbef209732a6c19bbca7f54511fd6f"
+    },
+    {
+      "path": "chrome-extension/readers/kadocomi-native.js",
+      "sha256": "26d7536657bb13b46109dbc0a61defe0beec12dc0a0aaa21dafd4526db973590"
+    },
+    {
+      "path": "chrome-extension/readers/kadocomi-reader.js",
+      "sha256": "d35b4a948d5a4eb83a5c7835d4a56a0d08c4af0e2ed1fe042586626454f2daeb"
+    },
+    {
+      "path": "chrome-extension/readers/kadocomi.js",
+      "sha256": "c6928071a2911cc0f8dc52fd7a655e4f416705b76464e2d4bf7a55476f0f3262"
     },
     {
       "path": "chrome-extension/readers/pixiv-image.js",
@@ -225,7 +245,7 @@
     },
     {
       "path": "chrome-extension/ui-help.js",
-      "sha256": "446af66e8d70c85b270de7b687d03e0ebfaee3df6d5c15f58687517687ac013c"
+      "sha256": "c58b25710d60b4a8c8773ac684a4f2feaf440c6a24e86ef92c6444fb29236f8a"
     },
     {
       "path": "chrome-extension/work-picker.js",
@@ -349,11 +369,11 @@
     },
     {
       "path": "comic_pipeline/reader.py",
-      "sha256": "800a3a85c95492be374a2238109c057317c38732813f80403c7863096b765a2d"
+      "sha256": "8ec3fd640f69edafd96bda4a838ace3b48b58de4958da50c1e9d037ed88d6c36"
     },
     {
       "path": "comic_pipeline/reader_chronology.py",
-      "sha256": "72634318a2a0ed1e83b0daaa08dd7007df9e1bcbabd3c2c397dd50987162db0c"
+      "sha256": "be942391ceeb26a950995c71aa9feaf03e5255bb93912a297d7fe855f183b4e5"
     },
     {
       "path": "comic_pipeline/reader_diagnostics.py",
@@ -365,7 +385,7 @@
     },
     {
       "path": "comic_pipeline/reader_http.py",
-      "sha256": "bab3a1c14b55272c7d1ce77542205dd75d15cb72c087af31b01757888f5c37fa"
+      "sha256": "277871a26c0c14319572f47e5d08d2a0d43b48318b9bce8a2c132732b0ce9b8d"
     },
     {
       "path": "comic_pipeline/reader_layout.py",
@@ -385,7 +405,7 @@
     },
     {
       "path": "comic_pipeline/reader_platforms.py",
-      "sha256": "fd376f8fc6283650437dc1cd16bea2528e6b3acbb0af53adb0bde9312fc71000"
+      "sha256": "1a802a44415dd5bd6c1e4e61dd46a9566a6c52c7985e380e2439c8a85072ef82"
     },
     {
       "path": "comic_pipeline/reader_upgrades.py",
@@ -413,7 +433,7 @@
     },
     {
       "path": "comic_pipeline/story_outline.py",
-      "sha256": "db527a74d51c631f601c24ac944506975b45ed546a53396aef50daf1e877633a"
+      "sha256": "e5d86394efe677c4345958c34ab87cbba9ca99e5b8a50c82e399b981a751f298"
     },
     {
       "path": "comic_pipeline/translation.py",
@@ -540,6 +560,10 @@
       "sha256": "b82da82eb7691986cba6d2efec895ba584e5f37320a82934d20141da3e73df4e"
     },
     {
+      "path": "scripts/smoke_kadocomi_reader.mjs",
+      "sha256": "b8158f4ecd974dcc5c085f6d386e7c713ce524c5d4e26783c35dfd9fbdf59451"
+    },
+    {
       "path": "scripts/start-reader.ps1",
       "sha256": "112c4129c9e1c7173168cdf965fc4ff2d7cd3759a826aed6dc6ce1baf5dbb1b8"
     },
@@ -576,6 +600,14 @@
       "sha256": "e1462d426cf9dace490edde3997e088f13beed715900ee0a6d5ff51ddbe4d832"
     },
     {
+      "path": "tests/kadocomi-reader.test.mjs",
+      "sha256": "8ed6ac103b32579b6abd405f6667a3d7ef367fa35bd102c2b1237be41944a520"
+    },
+    {
+      "path": "tests/library-platforms.test.mjs",
+      "sha256": "b961a91632e41ee944bf1f8c6b89e7a3a3a3877d823082c16010de41b1b5360e"
+    },
+    {
       "path": "tests/native-resolution.test.mjs",
       "sha256": "d97a260ab295d931b992264c275788fc1667842b0a628ed17b3dfa72173b035f"
     },
@@ -605,7 +637,7 @@
     },
     {
       "path": "tests/rolling-background.test.mjs",
-      "sha256": "7119cedfffe5c412129491346eae3f8a76c944f0a2cbdfe054e22becc12e114e"
+      "sha256": "120ea65141c6c50275b5e8f5da977bcdc0b4488b90a067212f97e2dfaeab303c"
     },
     {
       "path": "tests/settings-ui.smoke.mjs",
@@ -616,12 +648,16 @@
       "sha256": "94988542b21841744f8aa0b89925aca98a2bd0b12a5cb2447f20e3d6fa6dc53b"
     },
     {
+      "path": "tests/test_kadocomi_chronology.py",
+      "sha256": "d78c91fc0eeb37ff4fab22d297003b13263932764c0501a61b91a890446d74ed"
+    },
+    {
       "path": "tests/test_library.py",
       "sha256": "c60e2d2ac960357d6a111b2b5e3c0d74f49b192acf8b59c4f5915db51e03c3ae"
     },
     {
       "path": "tests/test_native_resolution.py",
-      "sha256": "beb0c59d44b6a5cd9830b800ce9ae2b6419b7db65c22c1ebcb4753e74208307a"
+      "sha256": "a3cbd206245c576b41babed3bed71d68ff13f57c28aa54fc671f4e04cb1460d2"
     },
     {
       "path": "tests/test_reader.py",
@@ -657,7 +693,7 @@
     },
     {
       "path": "web/reader/index.html",
-      "sha256": "463b9e9e3af4c33a743ba69cf5463c8f521fb194a0b15df0d367d2492469a129"
+      "sha256": "82be0c0bb95ec709954c7bdd771ec8b731a78467e58d2ecd43b51714a9c6d676"
     },
     {
       "path": "web/reader/library.css",
@@ -665,11 +701,11 @@
     },
     {
       "path": "web/reader/library.html",
-      "sha256": "cfb4f6864814fad46fcbc7f9fff18cebfb84e792b34715f07458d848edfb695f"
+      "sha256": "ff10c4aaee444594d03aa854f9930a6b9bed040f49537449bbb251d357b6dbe5"
     },
     {
       "path": "web/reader/library.js",
-      "sha256": "af91947fb37b737e8fe5c1fae898800c0e785ca2f323b530ef05f7119c86d86f"
+      "sha256": "7b8b10daf0429483efaf5b7fd34bc47b7ef99a498273eca9a12cfe2ec3571659"
     },
     {
       "path": "web/reader/reader.css",
