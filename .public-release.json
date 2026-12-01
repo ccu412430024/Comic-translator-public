@@ -25,7 +25,7 @@
     },
     {
       "path": ".github/workflows/validate-public.yml",
-      "sha256": "d0b5e25ff87e165024a81a9f3c1308dab80bee6e39c587f9625444be9ac3a1a0"
+      "sha256": "c20ae5e63473b51f0689c545443dba6be361f2b3e601dcb935c72d98bda0456c"
     },
     {
       "path": ".gitignore",

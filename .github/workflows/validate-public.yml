@@ -35,6 +35,8 @@ jobs:
         run: python -m unittest discover -s tests -p test_library.py -v
       - name: Memory tests with synthetic records
         run: python -m unittest discover -s tests -p test_work_memory.py -v
+      - name: Joint-chapter context, RAM cache and per-page persistence
+        run: python -m unittest discover -s tests -p 'test_chapter*.py' -v
       - name: Ichicomi chronology with synthetic records
         run: python -m unittest discover -s tests -p test_ichicomi_chronology.py -v
       - name: Ichicomi public reader interface tests
@@ -42,7 +44,7 @@ jobs:
       - name: Browser capture and overlay tests
         run: node --test tests/extension.test.mjs tests/content-overlay.test.mjs tests/reader-content.test.mjs tests/read-ahead.test.mjs tests/rolling-background.test.mjs
       - name: Native page transport and platform adapters
-        run: node --test tests/native-resolution.test.mjs tests/bookwalker-native.test.mjs tests/pixiv-reader.test.mjs
+        run: node --test tests/native-resolution.test.mjs tests/page-fingerprint.test.mjs tests/bookwalker-native.test.mjs tests/pixiv-reader.test.mjs
       - name: Kadocomi metadata, images and platform isolation
         run: node --test tests/kadocomi-reader.test.mjs tests/library-platforms.test.mjs
       - name: Kadocomi official chronology and story outlines
